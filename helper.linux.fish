@@ -140,8 +140,35 @@ function buildImage40
   end
 end
 
+function ensureImage
+  # public ECR rate-limits anonymous pulls (several matrix builds at once from
+  # one address): pull a missing image up to 8 times with growing pauses
+  set -l image $argv[1]
+  set -l tries 8
+  test -n "$argv[2]"; and set tries $argv[2]
+  "$DOCKER" image inspect $image > /dev/null 2>&1; and return 0
+  for i in (seq 1 $tries)
+    "$DOCKER" pull -q $image >&2; and return 0
+    test $i -eq $tries; and break
+    set -l wait (math "30 * $i + "(random 0 30))
+    echo "pulling $image failed (attempt $i of $tries), retrying in $wait s" >&2
+    sleep $wait
+  end
+  echo "cannot pull $image" >&2
+  return 1
+end
+
 function findStaticBuildImage
-  buildImage40
+  # the source pins public.ecr.aws/<alias>/arangodb/<image>:<tag>; the same
+  # image is mirrored as arangodb/<image>:<tag> on Docker Hub, ECR is the fallback
+  set -l image (buildImage40)
+  set -l hub (string replace -r '^public\.ecr\.aws/[^/]+/' '' -- $image)
+  if test "$hub" != "$image"; and ensureImage $DOCKER_URL_PREFIX$hub 2
+    echo $hub
+    return 0
+  end
+  ensureImage $DOCKER_URL_PREFIX$image
+  echo $image
 end
 
 function findBuildScript
