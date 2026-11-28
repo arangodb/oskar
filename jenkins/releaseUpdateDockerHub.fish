@@ -6,11 +6,16 @@ if test -z "$RELEASE_TAG"
   exit 1
 end
 
+# Images: arangodb/core, arangodb/client-tools and (if built) arangodb/core-fips.
+# stable:  arangodb/<repo>-preview:<tag> is copied to arangodb/<repo>:<tag>,
+#          :<major>.<minor> and (RELEASE_IS_HEAD) :latest
+# preview: (alpha, beta, rc) arangodb/<repo>-preview:<tag> is moved to
+#          arangodb/<repo>:<tag>: copied, then the preview tags are removed;
+#          :<major>.<minor> and :latest are left alone
 if test "$RELEASE_TYPE" = "stable"
-  echo "build a stable version, updating docker hub"
+  echo "publishing a stable version, updating docker hub"
 else if test "$RELEASE_TYPE" = "preview"
-  echo "building an preview, not updating docker hub"
-  exit 0
+  echo "publishing a preview, moving its images from the -preview repositories"
 else
   echo "unknown RELEASE_TYPE '$RELEASE_TYPE'"
   exit 1
@@ -29,25 +34,62 @@ function downloadLatestRegctl
   or begin ; echo "Failed to download regctl $REGCTL_VER" ; exit 1 ; end
 end
 
+function movePreview
+  set -l to $argv[1]
+  set -l from $to-preview
+  set -l tag $argv[2]
+
+  echo "Moving arangodb/$from:$tag to arangodb/$to:$tag"
+  eval "$REGCTL_PATH image copy arangodb/$from:$tag arangodb/$to:$tag"
+  and if test "$GCR_REG" = "On"
+        eval "$REGCTL_PATH image copy arangodb/$to:$tag $GCR_REG_PREFIX""arangodb/$to:$tag"
+      end
+  or return 1
+
+  # the copies exist, now drop the preview tags
+  eval "$REGCTL_PATH tag delete arangodb/$from:$tag"
+  or begin ; echo "FAILED to remove arangodb/$from:$tag, remove it manually" ; return 1 ; end
+  if test "$GCR_REG" = "On"
+    eval "$REGCTL_PATH tag delete $GCR_REG_PREFIX""arangodb/$from:$tag"
+    or begin ; echo "FAILED to remove $GCR_REG_PREFIX""arangodb/$from:$tag, remove it manually" ; return 1 ; end
+  end
+
+  # and the per-architecture tags the release build pushed for the manifest
+  for archSuffix in -amd64 -arm64v8
+    for prefix in "" $GCR_REG_PREFIX
+      if test -n "$prefix"; and test "$GCR_REG" != "On"
+        continue
+      end
+      eval "$REGCTL_PATH tag delete $prefix""arangodb/$from:$tag$archSuffix"
+      or echo "warning: could not remove $prefix""arangodb/$from:$tag$archSuffix"
+    end
+  end
+  return 0
+end
+
 function updateDockerHub
   set -l to $argv[1]
   set -l from $to-preview
   set -l tag $argv[2]
-  set -l suffix $argv[3]
+
+  if test "$RELEASE_TYPE" = "preview"
+    movePreview $to $tag
+    return $status
+  end
 
   set -l REGCTL_COPY "$REGCTL_PATH image copy"
   echo "Copying $from to $to"
 
-  eval "$REGCTL_COPY arangodb/$from:$tag$suffix arangodb/$to:$tag$suffix"
-  and eval "$REGCTL_COPY arangodb/$from:$tag$suffix arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR$suffix"
+  eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:$tag"
+  and eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
   and if test "$RELEASE_IS_HEAD" = "true"
-        eval "$REGCTL_COPY arangodb/$from:$tag$suffix arangodb/$to:latest$suffix"
+        eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:latest"
       end
   and if test "$GCR_REG" = "On"
-        eval "$REGCTL_COPY arangodb/$to:$tag$suffix $GCR_REG_PREFIX""arangodb/$to:$tag$suffix"
-        and eval "$REGCTL_COPY arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR$suffix $GCR_REG_PREFIX""arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR$suffix"
+        eval "$REGCTL_COPY arangodb/$to:$tag $GCR_REG_PREFIX""arangodb/$to:$tag"
+        and eval "$REGCTL_COPY arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR $GCR_REG_PREFIX""arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
         and if test "$RELEASE_IS_HEAD" = "true"
-              eval "$REGCTL_COPY arangodb/$to:latest$suffix $GCR_REG_PREFIX""arangodb/$to:latest$suffix"
+              eval "$REGCTL_COPY arangodb/$to:latest $GCR_REG_PREFIX""arangodb/$to:latest"
             end
       end
 end
@@ -57,23 +99,23 @@ and cleanWorkspace
 and switchBranches "$RELEASE_TAG" "$RELEASE_TAG" true
 and findArangoDBVersion
 and downloadLatestRegctl
-and if test "$UPDATE_COMMUNITY" = "true"
-      if test "$ARANGODB_VERSION_MAJOR" -eq 3
-        if test "$ARANGODB_VERSION_MINOR" -le 11; or begin; test "$ARANGODB_VERSION_MINOR" -eq 12; and test "$ARANGODB_VERSION_PATCH" -lt 5; end
-          updateDockerHub arangodb $DOCKER_TAG
-        end
+or begin ; unlockDirectory ; exit 1 ; end
+
+set -l s 0
+if test "$UPDATE_ENTERPRISE" = "true"
+  for repo in core client-tools core-fips
+    if test $repo = core-fips
+      if not eval "$REGCTL_PATH manifest head arangodb/$repo-preview:$DOCKER_TAG" > /dev/null 2>&1
+        echo "no arangodb/$repo-preview:$DOCKER_TAG (built without FIPS), skipping it"
+        continue
       end
     end
-and if test "$UPDATE_ENTERPRISE" = "true"
-      updateDockerHub enterprise $DOCKER_TAG
-    end
-and if test "$UPDATE_UBI" = "true"
-      updateDockerHub enterprise $DOCKER_TAG "-ubi"
-    end
-and if test "$UPDATE_DEB" = "true"
-      updateDockerHub enterprise $DOCKER_TAG "-deb"
-    end
+    updateDockerHub $repo $DOCKER_TAG
+    or set s 1
+  end
+else
+  echo "UPDATE_ENTERPRISE is not true, nothing to do"
+end
 
-set -l s $status
 unlockDirectory
 exit $s

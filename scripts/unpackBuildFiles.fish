@@ -16,7 +16,11 @@ if test -z "$BUILD_FILES_ARCHIVE"
   if test "$ENTERPRISEEDITION" = "On"
     set suffix "e"
   end
-  set BUILD_FILES_ARCHIVE $INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH.tar.gz
+  set -l fips ""
+  if test "$FIPS" = "On"
+    set fips "-fips"
+  end
+  set BUILD_FILES_ARCHIVE $INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz
 end
 
 echo Extract build files from: $BUILD_FILES_ARCHIVE

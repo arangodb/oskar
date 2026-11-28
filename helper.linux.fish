@@ -22,24 +22,20 @@ else
 end
 
 
-set -gx UBUNTUBUILDIMAGE_40_NAME arangodb/ubuntubuildarangodb-devel
-set -gx UBUNTUBUILDIMAGE_40_TAG 25
-set -gx UBUNTUBUILDIMAGE_40 $UBUNTUBUILDIMAGE_40_NAME:$UBUNTUBUILDIMAGE_40_TAG-$UBUNTUBUILDIMAGE_TAG_ARCH
+# 4.0+: the multi-arch build image of the CircleCI pipelines (clang 22, Ubuntu 26.04).
+# The checked-out source names the exact tag in
+# scripts/docker/build/linux/amd64-build-tag.txt (see findStaticBuildImage);
+# this is only the fallback.
+set -gx UBUNTUBUILDIMAGE_40_NAME public.ecr.aws/b0b8h2r4/arangodb/ubuntubuildarangodb-40
+set -gx UBUNTUBUILDIMAGE_40_TAG 26.04-a8978021
+set -gx UBUNTUBUILDIMAGE_40 $UBUNTUBUILDIMAGE_40_NAME:$UBUNTUBUILDIMAGE_40_TAG
 
-set -gx UBUNTUBUILDIMAGE_312_NAME arangodb/ubuntubuildarangodb-devel
-set -gx UBUNTUBUILDIMAGE_312_TAG 25
-set -gx UBUNTUBUILDIMAGE_312 $UBUNTUBUILDIMAGE_312_NAME:$UBUNTUBUILDIMAGE_312_TAG-$UBUNTUBUILDIMAGE_TAG_ARCH
 
-set -gx UBUNTUPACKAGINGIMAGE arangodb/ubuntupackagearangodb-$ARCH:3
-set -gx UBUNTUPACKAGINGIMAGE2 arangodb/ubuntupackagearangodb-$ARCH:4
 
 set -gx ALPINEUTILSIMAGE_NAME arangodb/alpineutils-$ARCH
 set -gx ALPINEUTILSIMAGE_TAG 5
 set -gx ALPINEUTILSIMAGE $ALPINEUTILSIMAGE_NAME:$ALPINEUTILSIMAGE_TAG
 
-set -gx CENTOSPACKAGINGIMAGE_NAME arangodb/centospackagearangodb-$ARCH
-set -gx CENTOSPACKAGINGIMAGE_TAG 5
-set -gx CENTOSPACKAGINGIMAGE $CENTOSPACKAGINGIMAGE_NAME:$CENTOSPACKAGINGIMAGE_TAG
 
 set -gx CPPCHECKIMAGE_NAME arangodb/cppcheck-$ARCH
 set -gx CPPCHECKIMAGE_TAG 9
@@ -79,6 +75,9 @@ function compiler
     case clang19.1.7
       set -gx COMPILER_VERSION $cversion
 
+    case clang22.1.8
+      set -gx COMPILER_VERSION $cversion
+
     case '*'
       echo "unknown compiler version $cversion"
   end
@@ -101,6 +100,9 @@ function compiler_libraries
     case clang19.1.7
       set -xg COMPILER_LIB_DIR /usr/lib/llvm-19/lib
 
+    case clang22.1.8
+      set -xg COMPILER_LIB_DIR /usr/lib/llvm-22/lib
+
     case '*'
       echo "unknown compiler version $cversion"
   end
@@ -115,7 +117,7 @@ function opensslVersion
   end
 
   switch $oversion
-    case '3.4'
+    case '3.4' '3.5'
       set -gx OPENSSL_VERSION $oversion
 
     case '*'
@@ -127,19 +129,19 @@ function findBuildImage
   findStaticBuildImage
 end
 
-function findStaticBuildImage
-  if test "$COMPILER_VERSION" = ""
-    eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR
+# 4.0+: the build image the source itself names, so a release is built with
+# exactly the toolchain of the CircleCI pipelines of the same commit
+function buildImage40
+  set -l f $WORKDIR/work/ArangoDB/scripts/docker/build/linux/amd64-build-tag.txt
+  if test -f $f; and test -n (string trim (cat $f))
+    string trim (cat $f)
   else
-    switch $COMPILER_VERSION
-      case 13.2.0 clang16.0.6 clang19.1.7
-        eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR
-
-      case '*'
-        echo "unknown compiler version $version"
-        return 1
-    end
+    echo $UBUNTUBUILDIMAGE_40
   end
+end
+
+function findStaticBuildImage
+  buildImage40
 end
 
 function findBuildScript
@@ -147,18 +149,7 @@ function findBuildScript
 end
 
 function findStaticBuildScript
-  if test "$COMPILER_VERSION" = ""
-      echo buildArangoDB$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR.fish
-  else
-    switch $COMPILER_VERSION
-      case 13.2.0 clang16.0.6 clang19.1.7
-        echo buildArangoDB$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR.fish
-
-      case '*'
-        echo "unknown compiler version $version"
-        return 1
-    end
-  end
+  echo buildArangoDB40.fish
 end
 
 function findRequiredCompiler
@@ -351,28 +342,10 @@ function buildStaticArangoDB
         unpackBuildFiles "$BUILD_FILES_ARCHIVE"
       else
         echo "UNPACK_BUILD_FILES: $UNPACK_BUILD_FILES"
+        # the build script also packs (and relinks) the object files
         runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/(findStaticBuildScript) $argv
         and packBuildFiles
-        and if test "$ENTERPRISEEDITION" = "On"; and test "$ARANGODB_VERSION_MAJOR" -eq 3
-              if test "$ARANGODB_VERSION_MINOR" -ge 12; or begin; test "$ARANGODB_VERSION_MINOR" -eq 11; and test "$ARANGODB_VERSION_PATCH" -ge 10; end
-                packObjectFiles
-              end
-            end
       end
-  set -l s $status
-  if test $s -ne 0
-    echo Build error!
-    return $s
-  end
-end
-
-function makeStaticArangoDB
-  if test "$COMPILER_VERSION" = ""
-    findRequiredCompiler
-    and findRequiredOpenSSL
-  end
-  and runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/makeAlpine.fish $argv
-  and packBuildFiles
   set -l s $status
   if test $s -ne 0
     echo Build error!
@@ -627,47 +600,35 @@ end
 ## #############################################################################
 
 function buildPackage
-  # Must have set ARANGODB_VERSION and ARANGODB_PACKAGE_REVISION and
-  # ARANGODB_FULL_VERSION, for example by running findArangoDBVersion.
-  
+  # Must have set ARANGODB_VERSION, for example by running findArangoDBVersion.
+  # TAR.GZ is the only package format (server, client, debug symbols).
   set -l type "$argv[1]"
   if test -z "$type"
     set type "ALL"
   end
 
-  if test "$type" = "ALL"
-    buildDebianPackage
-    and buildRPMPackage
-    and buildTarGzPackage
-  else
-    switch $type
-      case DEB
-        buildDebianPackage
-      case RPM
-        buildRPMPackage
-      case TAR.GZ
-        buildTarGzPackage
-      case '*'
-        echo "fatal, unknown package type \"$type\"!"
-        exit 1
-    end
+  switch $type
+    case ALL TAR.GZ
+      buildTarGzPackage40
+    case '*'
+      echo "fatal, ArangoDB $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR ships TAR.GZ packages only, not \"$type\"!"
+      return 1
   end
 end
 
 function buildEnterprisePackage
   set -l packages "ALL"
   test -n "$argv[1]"; and set packages "$argv[1]"
- 
-  # Must have set ARANGODB_VERSION and ARANGODB_PACKAGE_REVISION and
-  # ARANGODB_FULL_VERSION, for example by running findArangoDBVersion.
+
+  # Must have set ARANGODB_VERSION, for example by running findArangoDBVersion.
+  # The build puts the starter and rclone pinned in VERSIONS into the install
+  # tree itself (scripts/packaging/fetch-aux-binaries.sh).
   sanOff
   and maintainerOff
   and releaseMode
   and enterprise
   and set -xg NOSTRIP 1
   and buildStaticArangoDB
-  and downloadStarter
-  and downloadRclone
   and buildPackage $packages
 
   if test $status -ne 0
@@ -701,105 +662,9 @@ end
 ## debian release
 ## #############################################################################
 
-function buildDebianPackage
-  if test ! -d $WORKDIR/work/ArangoDB/build
-    echo buildDebianPackage: build directory does not exist
-    return 1
-  end
-
-  set -l pd "default"
-
-  if test -d $WORKDIR/debian/$ARANGODB_PACKAGES
-    set pd "$ARANGODB_PACKAGES"
-  end
-
-  # This assumes that a static build has already happened
-  # Must have set ARANGODB_DEBIAN_UPSTREAM and ARANGODB_DEBIAN_REVISION,
-  # for example by running findArangoDBVersion.
-  set -l v "$ARANGODB_DEBIAN_UPSTREAM-$ARANGODB_DEBIAN_REVISION"
-  set -l ch $WORKDIR/work/debian/changelog
-  set -l SOURCE $WORKDIR/debian/$pd
-  set -l TARGET $WORKDIR/work/debian
-  set -l EDITION arangodb3
-  set -l EDITIONFOLDER $SOURCE/community
-  set -l ARCH (dpkg --print-architecture)
-
-  if test "$ENTERPRISEEDITION" = "On"
-    echo Building enterprise edition debian package...
-    set EDITION arangodb3e
-    set EDITIONFOLDER $SOURCE/enterprise
-  else
-    echo Building community edition debian package...
-  end
-
-  rm -rf $TARGET
-  and cp -a $EDITIONFOLDER $TARGET
-  and for f in arangodb3.init arangodb3.service compat config templates preinst prerm postinst postrm rules strip-packages.sh
-    cp $SOURCE/common/$f $TARGET/$f
-    sed -e "s/@EDITION@/$EDITION/g" -i $TARGET/$f
-    if test $PACKAGE_STRIP = All
-      sed -i -e "s/@DEBIAN_STRIP_ALL@//"                 -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_EXCEPT_ARANGOD@/echo /" -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_NONE@/echo /"           -i $TARGET/$f
-    else if test $PACKAGE_STRIP = ExceptArangod
-      sed -i -e "s/@DEBIAN_STRIP_ALL@/echo /"            -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_EXCEPT_ARANGOD@//"      -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_NONE@/echo /"           -i $TARGET/$f
-    else
-      sed -i -e "s/@DEBIAN_STRIP_ALL@/echo /"            -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_EXCEPT_ARANGOD@/echo /" -i $TARGET/$f
-      sed -i -e "s/@DEBIAN_STRIP_NONE@//"                -i $TARGET/$f
-    end
-  end
-  and echo -n "$EDITION " > $ch
-  and cp -a $SOURCE/common/source $TARGET
-  and echo "($v) UNRELEASED; urgency=medium" >> $ch
-  and echo >> $ch
-  and echo "  * New version." >> $ch
-  and echo >> $ch
-  and echo -n " -- ArangoDB <hackers@arangodb.com>  " >> $ch
-  and date -R >> $ch
-  and sed -i "s/@ARCHITECTURE@/$ARCH/g" $TARGET/control
-  # The upper copyright year is stamped from the build date, like the
-  # nightly pipeline does (scripts/packaging/build-deb.sh on 3.12+).
-  and sed -i "s/@CURRENT_YEAR@/"(date -u +%Y)"/g" $TARGET/control $TARGET/copyright
-  and runInContainer $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE $SCRIPTSDIR/buildDebianPackage.fish
-  set -l s $status
-  if test $s -ne 0
-    echo Error when building a debian package
-    return $s
-  end
-end
-
 ## #############################################################################
 ## redhat release
 ## #############################################################################
-
-function buildRPMPackage
-  if test ! -d $WORKDIR/work/ArangoDB/build
-    echo buildRPMPackage: build directory does not exist
-    return 1
-  end
-
-  set -l pd "default"
-
-  if test -d $WORKDIR/rpm/$ARANGODB_PACKAGES
-    set pd "$ARANGODB_PACKAGES"
-  end
-
-  # This assumes that a static build has already happened
-  # Must have set ARANGODB_RPM_UPSTREAM and ARANGODB_RPM_REVISION,
-  # for example by running findArangoDBVersion.
-  if test "$ENTERPRISEEDITION" = "On"
-    transformSpec "$WORKDIR/rpm/$pd/arangodb3e.spec.in" "$WORKDIR/work/arangodb3.spec"
-  else
-    transformSpec "$WORKDIR/rpm/$pd/arangodb3.spec.in" "$WORKDIR/work/arangodb3.spec"
-  end
-  and cp $WORKDIR/rpm/$pd/arangodb3.initd $WORKDIR/work
-  and cp $WORKDIR/rpm/$pd/arangodb3.service $WORKDIR/work
-  and cp $WORKDIR/rpm/$pd/arangodb3.logrotate $WORKDIR/work
-  and runInContainer $DOCKER_URL_PREFIX$CENTOSPACKAGINGIMAGE $SCRIPTSDIR/buildRPMPackage.fish
-end
 
 ## #############################################################################
 ## Mini-Chaos
@@ -926,13 +791,18 @@ end
 ## TAR release
 ## #############################################################################
 
-function buildTarGzPackage
-  if test ! -d $WORKDIR/work/ArangoDB/build
-    echo buildTarGzPackage: build directory does not exist
+# 4.0+: server, client and debug-symbols TAR.GZ like the nightly packages
+function buildTarGzPackage40
+  if test "$FIPS" = "On"
+    echo "buildTarGzPackage40: the FIPS build has no packages, only the arangodb/core-fips image"
+    return 1
+  end
+  if test ! -d $WORKDIR/work/ArangoDB/build/install
+    echo buildTarGzPackage40: install tree does not exist
     return 1
   end
 
-  buildTarGzPackageHelper "linux"
+  runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/buildTarGz40.fish
 end
 
 ## #############################################################################
@@ -994,49 +864,8 @@ function makeDockerEnterpriseRelease
 end
 
 function makeDockerMultiarch
-  set -l DOCKER_TAG $argv[1]
-
-  # build tag
-  set -l MANIFEST_NAME1 ""
-
-  # latest tag
-  set -l MANIFEST_NAME2 ""
-
-  if test "$ENTERPRISEEDITION" = "On"
-    if test "$RELEASE_TYPE" = "stable"
-      set MANIFEST_NAME1 arangodb/enterprise:$DOCKER_TAG
-    else
-      set MANIFEST_NAME1 arangodb/enterprise-preview:$DOCKER_TAG
-    end
-
-    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
-      set MANIFEST_NAME2 arangodb/enterprise-preview:latest
-    end
-  else
-    if test "$RELEASE_TYPE" = "stable"
-      set MANIFEST_NAME1 arangodb/arangodb:$DOCKER_TAG
-    else
-      set MANIFEST_NAME1 arangodb/arangodb-preview:$DOCKER_TAG
-    end
-
-    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
-      set MANIFEST_NAME2 arangodb/arangodb-preview:latest
-    end
-  end
-
-  pushDockerManifest $MANIFEST_NAME1
-  and if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
-        pushDockerManifest $MANIFEST_NAME2
-      end
-  or return 1
-
-  if test "$GCR_REG" = "On"
-    pushDockerManifest $GCR_REG_PREFIX$MANIFEST_NAME1
-    and if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
-          pushDockerManifest $GCR_REG_PREFIX$MANIFEST_NAME2
-        end
-    or return 1
-  end
+  # arangodb/core + arangodb/client-tools, or arangodb/core-fips with FIPS=On
+  makeDockerMultiarch40 $argv[1]
 end
 
 function makeDockerMultiarchDebug
@@ -1158,93 +987,103 @@ function buildDockerRelease
 end
 
 function buildDockerAny
-  set -l DOCKER_TAG $argv[1]
+  buildDocker40 $argv[1]
+end
 
-  # build tag
-  set -l IMAGE_NAME1 ""
+## #############################################################################
+## docker images of 4.0+: arangodb/core, arangodb/client-tools, arangodb/core-fips
+## #############################################################################
 
-  # push tag
-  set -l IMAGE_NAME2 ""
-
-  # latest tag
-  set -l IMAGE_NAME3 ""
-
-  if echo "$DOCKER_TAG" | fgrep -q :
-     set IMAGE_NAME1 $DOCKER_TAG
-     set IMAGE_NAME2 $DOCKER_TAG
+# Built like the CircleCI nightly images: from the source's
+# scripts/docker/deploy Dockerfiles, Ubuntu based, server and client tools in
+# separate images. The FIPS axis of the Jenkins matrices (FIPS=On) selects the
+# FIPS build and its only image, arangodb/core-fips; otherwise core and
+# client-tools. Per-arch tags <tag>-amd64 / <tag>-arm64v8 are pushed to
+# arangodb/<image>-preview (and GCR); makeDockerMultiarch40 creates the
+# manifests, publishing moves them to arangodb/<image>.
+function dockerImages40
+  if test "$FIPS" = "On"
+    echo core-fips
   else
-    set -l archSuffix ""
-    if test "$USE_ARM" = "On"
-      switch "$ARCH"
-        case "x86_64"
-          set archSuffix "-amd64"
-        case '*'
-          if string match --quiet --regex '^arm64$|^aarch64$' $ARCH >/dev/null
-          set archSuffix "-arm64v8"
-        else
-          echo "fatal, unknown architecture $ARCH for docker"
-          exit 1
-        end
-      end
-    end
+    echo core
+    echo client-tools
+  end
+end
 
-    set DOCKER_TAG $DOCKER_TAG$archSuffix
+function buildDocker40
+  set -l tag $argv[1]
 
-    if test "$ENTERPRISEEDITION" = "On"
-      if test "$RELEASE_TYPE" = "stable"
-        set IMAGE_NAME1 arangodb/enterprise:$DOCKER_TAG
-      else
-        set IMAGE_NAME1 arangodb/enterprise-preview:$DOCKER_TAG
-      end
-
-      set IMAGE_NAME2 arangodb/enterprise-preview:$DOCKER_TAG
-
-      if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
-        set IMAGE_NAME3 arangodb/enterprise-preview:latest$archSuffix
-      end
-    else
-      if test "$RELEASE_TYPE" = "stable"
-        set IMAGE_NAME1 arangodb/arangodb:$DOCKER_TAG
-      else
-        set IMAGE_NAME1 arangodb/arangodb-preview:$DOCKER_TAG
-      end
-
-      set IMAGE_NAME2 arangodb/arangodb-preview:$DOCKER_TAG
-
-      if test "$RELEASE_IS_HEAD" = "true"  -a "$DOCKER_DISTRO" = "alpine"
-        set IMAGE_NAME3 arangodb/arangodb-preview:latest$archSuffix
-      end
-    end
+  set -l archSuffix ""
+  set -l platformArch ""
+  switch "$ARCH"
+    case x86_64
+      set archSuffix "-amd64"
+      set platformArch amd64
+    case aarch64 arm64
+      set archSuffix "-arm64v8"
+      set platformArch arm64
+    case '*'
+      echo "fatal, unknown architecture $ARCH for docker"
+      return 1
   end
 
-  echo "building docker image"
+  echo "building docker images "(dockerImages40)" for $tag$archSuffix"
   and buildStaticArangoDB
-  and downloadStarter
-  and if test "$ENTERPRISEEDITION" = "On"
-    downloadRclone
-  end
-  and buildDockerImage $IMAGE_NAME1
-  and if test "$IMAGE_NAME1" != "$IMAGE_NAME2"
-    "$DOCKER" tag $IMAGE_NAME1 $IMAGE_NAME2
-  end
-  and validateDockerImageIfNeeded $IMAGE_NAME2
-  and pushDockerImage $IMAGE_NAME2
-  and if test "$GCR_REG" = "On"
-      "$DOCKER" tag $IMAGE_NAME1 $GCR_REG_PREFIX$IMAGE_NAME2
-      and pushDockerImage $GCR_REG_PREFIX$IMAGE_NAME2
+  and runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/prepareDocker40.fish
+  or return 1
+
+  set -l built
+  for image in (dockerImages40)
+    set -l context $WORKDIR/work/docker40/$image
+    set -l dockerfile deploy-ubuntu.dockerfile
+    set -l extra ""
+    switch $image
+      case client-tools
+        set dockerfile deploy-ubuntu-client.dockerfile
+      case core-fips
+        set extra "--build-arg USE_FIPS=1 --build-arg ARANGO_BUILD_IMAGE="(findStaticBuildImage)
     end
-  and if test "$ENTERPRISEEDITION" = "On"
-    echo $IMAGE_NAME1 > $WORKDIR/work/arangodb3e.docker
-  else
-    echo $IMAGE_NAME1 > $WORKDIR/work/arangodb3.docker
-  end
-  and if test "$IMAGE_NAME3" != ""
-    "$DOCKER" tag $IMAGE_NAME1 $IMAGE_NAME3
-    and pushDockerImage $IMAGE_NAME3
-    and  if test "$GCR_REG" = "On"
-      "$DOCKER" tag $IMAGE_NAME3 $GCR_REG_PREFIX$IMAGE_NAME3
-      and pushDockerImage $GCR_REG_PREFIX$IMAGE_NAME3
+
+    set -l name arangodb/$image-preview:$tag$archSuffix
+
+    pushd $context
+    and eval "$DOCKER build --provenance=false --sbom=false --build-arg arch=$platformArch $extra --pull --no-cache -f $dockerfile -t $DOCKER_URL_PREFIX$name ."
+    or begin ; popd ; return 1 ; end
+    popd
+
+    if test $image = core-fips
+      # USE_FIPS links glibc dynamically: every library arangod needs must be in the image
+      if "$DOCKER" run --rm --entrypoint ldd $DOCKER_URL_PREFIX$name /usr/sbin/arangod | grep 'not found'
+        echo "arangod in $name misses the shared libraries listed above"
+        return 1
+      end
     end
+
+    validateDockerImageIfNeeded $name
+    and pushDockerImage $name
+    and if test "$GCR_REG" = "On"
+          "$DOCKER" tag $DOCKER_URL_PREFIX$name $GCR_REG_PREFIX$name
+          and pushDockerImage $GCR_REG_PREFIX$name
+        end
+    or return 1
+
+    set built $built $name
+  end
+
+  printf '%s\n' $built > $WORKDIR/work/arangodb4e.docker
+end
+
+function makeDockerMultiarch40
+  set -l tag $argv[1]
+
+  for image in (dockerImages40)
+    set -l name arangodb/$image-preview:$tag
+
+    pushDockerManifest $name
+    and if test "$GCR_REG" = "On"
+          pushDockerManifest $GCR_REG_PREFIX$name
+        end
+    or return 1
   end
 end
 
@@ -1277,103 +1116,6 @@ function validateDockerImageIfNeeded
       return 0
     end
   end
-end
-
-function buildDockerArgs
-  if test (count $argv) -eq 0
-    echo Must give image distro as argument
-    return 1
-  end
-
-  set -l imagedistro $argv[1]
-
-  set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$imagedistro.docker
-
-  if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$imagedistro.docker
-  end
-
-  set -l EDITION "Community"
-  if test "$ENTERPRISEEDITION" = "On"
-    set EDITION "Enterprise"
-  end
-
-  set -l BUILD_ARGS ""
-
-  switch $imagedistro
-    case ubi
-      set BUILD_ARGS $BUILD_ARGS"--build-arg name="(string lower $EDITION)
-      set BUILD_ARGS $BUILD_ARGS" --build-arg vendor=ArangoDB"
-      set BUILD_ARGS $BUILD_ARGS" --build-arg version="$ARANGODB_VERSION
-      set BUILD_ARGS $BUILD_ARGS" --build-arg release="$ARANGODB_VERSION
-      set BUILD_ARGS $BUILD_ARGS" --build-arg summary=\"ArangoDB "$EDITION"\""
-      set BUILD_ARGS $BUILD_ARGS" --build-arg description=\"ArangoDB "$EDITION"\""
-      set BUILD_ARGS $BUILD_ARGS" --build-arg maintainer=redhat@arangodb.com"
-  end
-
-  echo "$BUILD_ARGS"
-end
-
-function buildDockerAddFiles
-  if test (count $argv) -eq 0
-    echo Must give image distro as argument
-    return 1
-  end
-
-  set -l imagedistro $argv[1]
-
-  findArangoDBVersion ; or return 1
-  set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$imagedistro.docker
-
-  if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$imagedistro.docker
-  end
-
-  switch $imagedistro
-    case ubi
-      cp $WORKDIR/work/ArangoDB/LICENSE $containerpath
-  end
-end
-
-function buildDockerImage
-  if test (count $argv) -eq 0
-    echo Must give image name as argument
-    return 1
-  end
-
-  set -l imagename $argv[1]
-
-  findArangoDBVersion ; or return 1
-  set -l BUILD_ARGS (buildDockerArgs $DOCKER_DISTRO)
-  set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$DOCKER_DISTRO.docker
-
-  if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$DOCKER_DISTRO.docker
-  end
-
-  pushd $WORKDIR/work
-  and rm -rf docker
-  and mkdir docker
-  and cp -a $WORKDIR/work/ArangoDB/build/install/* $WORKDIR/work/docker
-  and cd $WORKDIR/work/docker
-  and prepareInstall $WORKDIR/work/docker
-  and popd
-  or begin ; rm -rf $WORKDIR/work/docker ; popd ; return 1 ; end
-  
-  pushd $WORKDIR/work/docker
-  and tar czf $containerpath/install.tar.gz *
-  and buildDockerAddFiles $DOCKER_DISTRO
-  if test $status -ne 0
-    echo Could not create install tarball!
-    popd
-    return 1
-  end
-  popd
-
-  pushd $containerpath
-  and eval "$DOCKER build --provenance=false --sbom=false $BUILD_ARGS --pull --no-cache -t $DOCKER_URL_PREFIX$imagename ."
-  or begin ; popd ; return 1 ; end
-  popd
 end
 
 function pushDockerImage
@@ -1412,156 +1154,21 @@ function pushDockerManifest
   or return 1
 end
 
-function buildDockerLocal
-  findArangoDBVersion ; or return 1
-
-  set -l imagename $argv[1]
-  if test "$imagename" = ""
-    set -l edition "arangodb"
-    if test "$ENTERPRISEEDITION" = "On"
-      set edition "enterprise"
-    end
-    set imagename "arangodb/$edition-local:"(date +%Y%m%d%H%M%S)
-  end
-
-  set -l BUILD_ARGS (buildDockerArgs $DOCKER_DISTRO)
-  pushd $WORKDIR/work/ArangoDB/build/install
-
-  set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$DOCKER_DISTRO.docker
-
-  if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$DOCKER_DISTRO.docker
-  end
-  and tar czf $containerpath/install.tar.gz *
-  and buildDockerAddFiles $DOCKER_DISTRO
-  if test $status -ne 0
-    echo Could not create install tarball!
-    popd
-    return 1
-  end
-  popd
-
-  pushd $containerpath
-  set -l tag (date +%Y%m%d%H%M%S)
-  and eval "$DOCKER build -t $imagename --pull . 2>&1"
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
 ## #############################################################################
 ## create repos
 ## #############################################################################
 
 function createRepositories
   findArangoDBVersion
-
-  pushd $WORKDIR
-  and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and begin; test "$ARANGODB_VERSION_MINOR" -ge 12; or begin; test "$ARANGODB_VERSION_MINOR" -eq 11; and test "$ARANGODB_VERSION_PATCH" -ge 11; end; end;
-        set -l editions "All"
-        if test "$ARANGODB_VERSION_MINOR" -ge 12; and test "$ARANGODB_VERSION_PATCH" -ge 5
-          set editions "Enterprise"
-        end
-        runInContainer \
-        -e ARANGO_SIGN_PASSWD="$ARANGO_SIGN_PASSWD" \
-        -v $WORKSPACE/signing-keys/.gnupg4:/root/.gnupg \
-        -v $WORKSPACE/signing-keys/.rpmmacros:/root/.rpmmacros \
-        -v /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/packages:/packages \
-        -v /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/repositories:/repositories \
-        -it $UBUNTUPACKAGINGIMAGE2 $SCRIPTSDIR/createAll "$editions"
-        exit
-      else
-        runInContainer \
-        -e ARANGO_SIGN_PASSWD="$ARANGO_SIGN_PASSWD" \
-        -v $WORKSPACE/signing-keys/.gnupg3:/root/.gnupg-old \
-        -v $WORKSPACE/signing-keys/.gnupg4:/root/.gnupg \
-        -v $WORKSPACE/signing-keys/.rpmmacros:/root/.rpmmacros \
-        -v /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/packages:/packages \
-        -v /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/repositories:/repositories \
-        -it $UBUNTUPACKAGINGIMAGE2 $SCRIPTSDIR/createAll
-      end
-  or begin ; popd ; return 1 ; end
-  popd
+  echo "ArangoDB $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR ships TAR.GZ packages only, no DEB/RPM repositories to create"
+  return 0
 end
 
 ## #############################################################################
 ## build and packaging images
 ## #############################################################################
 
-function buildUbuntuBuildImageDevel
-  pushd $WORKDIR
-  and cd $WORKDIR/containers/buildUbuntuDevel.docker
-  and switch "$ARCH"
-        case "x86_64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 -f ./Dockerfile.x86-64 ."
-        case "aarch64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 -f ./Dockerfile.arm64 ."
-        case '*'
-          echo "fatal, unknown architecture $ARCH to build $UBUNTUBUILDIMAGE_312"
-          exit 1
-      end
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuBuildImageDevel
-  "$DOCKER" tag $UBUNTUBUILDIMAGE_312 $UBUNTUBUILDIMAGE_312_NAME:latest-$ARCH
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312_NAME:latest-$ARCH
-end
-
-function pullUbuntuBuildImageDevel ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 ; end
-
-function buildUbuntuBuildImage40
-  pushd $WORKDIR
-  and cd $WORKDIR/containers/buildUbuntuDevel.docker
-  and switch "$ARCH"
-        case "x86_64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 -f ./Dockerfile.x86-64 ."
-        case "aarch64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 -f ./Dockerfile.arm64 ."
-        case '*'
-          echo "fatal, unknown architecture $ARCH to build $UBUNTUBUILDIMAGE_40"
-          exit 1
-      end
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuBuildImage40
-  "$DOCKER" tag $UBUNTUBUILDIMAGE_40 $UBUNTUBUILDIMAGE_40_NAME:latest-$ARCH
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40_NAME:latest-$ARCH
-end
-
 function pullUbuntuBuildImage40 ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 ; end
-
-function buildUbuntuPackagingImage
-  pushd $WORKDIR
-  and cp -a scripts/buildDebianPackage.fish containers/buildUbuntuPackaging.docker/scripts
-  and cd $WORKDIR/containers/buildUbuntuPackaging.docker
-  and eval "$DOCKER build $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE ."
-  and rm -f $WORKDIR/containers/buildUbuntuPackaging.docker/scripts/*.fish
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuPackagingImage ; "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE ; end
-
-function pullUbuntuPackagingImage ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE ; end
-
-function buildUbuntuPackagingImage2
-  pushd $WORKDIR
-  and cp -a scripts/buildDebianPackage.fish containers/buildUbuntuPackaging2.docker/scripts
-  and cd $WORKDIR/containers/buildUbuntuPackaging2.docker
-  and eval "$DOCKER build $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE2 ."
-  and rm -f $WORKDIR/containers/buildUbuntuPackaging2.docker/scripts/*.fish
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuPackagingImage2 ; "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE2 ; end
-
-function pullUbuntuPackagingImage2 ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUPACKAGINGIMAGE2 ; end
 
 function buildAlpineUtilsImage
   pushd $WORKDIR
@@ -1579,24 +1186,6 @@ function pushAlpineUtilsImage
 end
 
 function pullAlpineUtilsImage ; "$DOCKER" pull $DOCKER_URL_PREFIX$ALPINEUTILSIMAGE ; end
-
-function buildCentosPackagingImage
-  pushd $WORKDIR
-  and cp -a scripts/buildRPMPackage.fish containers/buildCentosStream9Packaging.docker/scripts
-  and cd $WORKDIR/containers/buildCentosStream9Packaging.docker
-  and eval "$DOCKER build $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$CENTOSPACKAGINGIMAGE ."
-  and rm -f $WORKDIR/containers/buildCentosStream9Packaging.docker/scripts/*.fish
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushCentosPackagingImage
-  "$DOCKER" tag $CENTOSPACKAGINGIMAGE $CENTOSPACKAGINGIMAGE_NAME:latest
-  and "$DOCKER" push $DOCKER_URL_PREFIX$CENTOSPACKAGINGIMAGE
-  and "$DOCKER" push $DOCKER_URL_PREFIX$CENTOSPACKAGINGIMAGE_NAME:latest
-end
-
-function pullCentosPackagingImage ; "$DOCKER" pull $DOCKER_URL_PREFIX$CENTOSPACKAGINGIMAGE ; end
 
 function buildCppcheckImage
   pushd $WORKDIR/containers/cppcheck.docker
@@ -1627,29 +1216,10 @@ function pullLdapImage ; "$DOCKER" pull $DOCKER_URL_PREFIX$LDAPIMAGE ; end
 function remakeImages
   set -l s 0
 
-  buildUbuntuBuildImageDevel ; or set -l s 1
-  pushUbuntuBuildImageDevel ; or set -l s 1
-  buildUbuntuBuildImage40 ; or set -l s 1
-  pushUbuntuBuildImage40 ; or set -l s 1
   buildAlpineUtilsImage ; or set -l s 1
   pushAlpineUtilsImage ; or set -l s 1
-  buildUbuntuPackagingImage ; or set -l s 1
-  pushUbuntuPackagingImage ; or set -l s 1
-  buildCentosPackagingImage ; or set -l s 1
-  pushCentosPackagingImage ; or set -l s 1
   buildCppcheckImage ; or set -l s 1
   buildLdapImage ; or set -l s 1
-
-  return $s
-end
-
-function remakeBuildImages
-  set -l s 0
-
-  buildUbuntuBuildImageDevel ; or set -l s 1
-  pushUbuntuBuildImageDevel ; or set -l s 1
-  buildUbuntuBuildImage40 ; or set -l s 1
-  pushUbuntuBuildImage40 ; or set -l s 1
 
   return $s
 end
@@ -1771,6 +1341,7 @@ function runInContainer
              -e WORKSPACE="$WORKSPACE" \
              -e PROMTOOL_PATH="$PROMTOOL_PATH" \
              -e BUILD_REPO_INFO="$BUILD_REPO_INFO" \
+             -e FIPS="$FIPS" \
              -e ARANGODB_BUILD_DATE="$ARANGODB_BUILD_DATE" \
              -e RUN_CVE_CHECKS_FOR_DOCKER_IMAGE="$RUN_CVE_CHECKS_FOR_DOCKER_IMAGE" \
              -e CREATE_CVE_REPORT_FOR_DOCKER_IMAGE="$CREATE_CVE_REPORT_FOR_DOCKER_IMAGE" \
@@ -1996,17 +1567,8 @@ function pushOskar
   and source helper.fish
   and git push
 
-  and buildUbuntuBuildImageDevel
-  and pushUbuntuBuildImageDevel
-
   and buildAlpineUtilsImage
   and pushAlpineUtilsImage
-
-  and buildUbuntuPackagingImage
-  and pushUbuntuPackagingImage
-
-  and buildCentosPackagingImage
-  and pushCentosPackagingImage
 
   and buildCppcheckImage
   and pushCppcheckImage
@@ -2029,12 +1591,8 @@ end
 
 function updateOskar
   updateOskarOnly
-  and pullUbuntuBuildImageDevel
   and pullUbuntuBuildImage40
   and pullAlpineUtilsImage
-  and pullUbuntuPackagingImage
-  and pullUbuntuPackagingImage2
-  and pullCentosPackagingImage
   and pullCppcheckImage
   and pullLdapImage
 end
@@ -2069,18 +1627,14 @@ function downloadAuxBinariesToBuildBin
   and cp work/ArangoDB/build/install/usr/bin/arangodb work/ArangoDB/build/bin/
 end
 
-function packObjectFiles
-  runInContainer $DOCKER_URL_PREFIX(eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR) $SCRIPTSDIR/packObjectFiles.fish
-end
-
 function packBuildFiles
   if test "$PACK_BUILD_FILES" = "On"
-    runInContainer $DOCKER_URL_PREFIX(eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR) $SCRIPTSDIR/packBuildFiles.fish
+    runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/packBuildFiles.fish
   end
 end
 
 function unpackBuildFiles
-  runInContainer $DOCKER_URL_PREFIX(eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR) $SCRIPTSDIR/unpackBuildFiles.fish "$argv[1]"
+  runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/unpackBuildFiles.fish "$argv[1]"
 end
 
 function setupGrype

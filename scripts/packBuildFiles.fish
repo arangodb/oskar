@@ -14,11 +14,17 @@ if test "$ENTERPRISEEDITION" = "On"
   set suffix "e"
 end
 
+# the FIPS build (4.0+, FIPS axis) gets its own archive next to the regular one
+set -l fips ""
+if test "$FIPS" = "On"
+  set fips "-fips"
+end
+
 set builddirs "build"
 if test "$ARANGODB_VERSION_MAJOR" -lt 4
   set builddirs "$builddirs js/apps/system/_admin/aardvark/APP/react/build"
 end
 echo Working on build directories: $builddirs
 
-rm -rf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH.tar.gz" &>/dev/null 
-eval tar --checkpoint=16000 -czf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH.tar.gz" $builddirs
+rm -rf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz" &>/dev/null 
+eval tar --checkpoint=16000 -czf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz" $builddirs

@@ -669,9 +669,6 @@ end
 
 function makeRelease
   makeEnterpriseRelease "$argv[1]"
-  and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 11
-        makeCommunityRelease "$argv[1]"
-      end
 end
 
 function makeCommunityRelease
@@ -974,58 +971,27 @@ function makeSnippets
   set IN $argv[1]
   set OUT $argv[2]
 
-  set archSnippets "X86"
+  # suffixes as produced by the source's packaging scripts:
+  # TAR.GZ (build-targz.sh) _x86_64/_arm64, object files (uname -m) _x86_64/_aarch64
+  set -l tgzArchs x86_64
+  set -l objArchs x86_64
   if test "$USE_ARM" = "On"
-    set archSnippets "X86" "ARM"
+    set tgzArchs x86_64 arm64
+    set objArchs x86_64 aarch64
   end
 
   community
   and buildSourceSnippet $IN $OUT
 
-  if test "$ARANGODB_VERSION_MAJOR" -eq 3
-    if test "$ARANGODB_VERSION_MINOR" -ge 12; or begin; test "$ARANGODB_VERSION_MINOR" -eq 11; and test "$ARANGODB_VERSION_PATCH" -ge 10; end
-      enterprise
-      and for arch in $archSnippets
-            switch "$arch"
-              case "X86"
-                buildObjectfilesSnippet $IN $OUT "x86_64"
-              case "ARM"
-                buildObjectfilesSnippet $IN $OUT "aarch64"
-            end
-          end
-    end
-  end
-
-  set -l editions "community enterprise"
-  if test "$ARANGODB_VERSION_MAJOR" -eq 3
-    if test "$ARANGODB_VERSION_MINOR" -eq 12; and test "$ARANGODB_VERSION_PATCH" -ge 5
-      set editions "enterprise"
-    end
-  end
-
-  for edition in $editions
-    eval "$edition"
-    and buildDockerSnippet $OUT
-    and for arch in $archSnippets
-          switch "$arch"
-            case "X86"
-              buildDebianSnippet $IN $OUT "amd64" "x86_64"
-              and buildRPMSnippet $IN $OUT "x86_64" "x86_64"
-              and buildTarGzSnippet $IN $OUT "x86_64"
-              and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -lt 12
-                    buildBundleSnippet $IN $OUT "x86_64"
-                    buildWindowsSnippet $IN $OUT "win64"
-                  end
-            case "ARM"
-              buildDebianSnippet $IN $OUT "arm64" "arm64"
-              and buildRPMSnippet $IN $OUT "aarch64" "arm64"
-              and buildTarGzSnippet $IN $OUT "arm64"
-              and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -lt 12
-                    buildBundleSnippet $IN $OUT "arm64"
-                  end
-          end
-        end
-  end
+  and enterprise
+  and for arch in $objArchs
+        buildObjectfilesSnippet $IN $OUT $arch
+      end
+  and buildDockerSnippet $OUT
+  and for arch in $tgzArchs
+        buildTarGzSnippet $IN $OUT $arch
+      end
+  or return 1
 
   set -l SNIPPETS "$OUT/release/snippets"
 
@@ -1038,32 +1004,22 @@ function makeSnippets
       echo ','
     end
 
-    if test -f "$SNIPPETS/meta-objectfiles-enterprise.json"
-      echo '"objectfiles-enterprise":'
-      cat "$SNIPPETS/meta-objectfiles-enterprise.json"
-      echo ','
-    end
-
-    for edition in $editions
-      if test -f "$SNIPPETS/meta-docker-$edition.json"
-        echo '"docker-'$edition'":'
-        cat "$SNIPPETS/meta-docker-$edition.json"
+    for type in docker k8s
+      if test -f "$SNIPPETS/meta-$type-enterprise.json"
+        echo '"'$type'-enterprise":'
+        cat "$SNIPPETS/meta-$type-enterprise.json"
         echo ','
       end
-      and if test -f "$SNIPPETS/meta-k8s-$edition.json"
-	          echo '"k8s-'$edition'":'
-	          cat "$SNIPPETS/meta-k8s-$edition.json"
-            echo ','
-          end
-      and for arch in x86_64 amd64 arm64 aarch64 win64
-            for type in bundle debian rpm windows
-              if test -f "$SNIPPETS/meta-$type-$edition-$arch.json"
-                echo '"'$type'-'$edition'-'$arch'":'
-                cat "$SNIPPETS/meta-$type-$edition-$arch.json"
-                echo ','
-	            end
-            end
-          end
+    end
+
+    for arch in (printf '%s\n' $tgzArchs $objArchs | sort -u)
+      for type in tgz objectfiles
+        if test -f "$SNIPPETS/meta-$type-enterprise-$arch.json"
+          echo '"'$type'-enterprise-'$arch'":'
+          cat "$SNIPPETS/meta-$type-enterprise-$arch.json"
+          echo ','
+        end
+      end
     end
 
     echo '"serial": "'(date +%s)'"'
@@ -1155,7 +1111,7 @@ function buildObjectfilesSnippet
 
   if test "$ENTERPRISEEDITION" = "On"
     set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
+    set ARANGODB_PKG_NAME "arangodb"$ARANGODB_VERSION_MAJOR"e"
     set META_EDITION "enterprise"
 
     if test -z "$ENTERPRISE_DOWNLOAD_KEY"
@@ -1220,290 +1176,9 @@ end
 ## debian snippets
 ## #############################################################################
 
-function buildDebianSnippet
-  set snippetArch "-$argv[3]"
-  set -l arch "$argv[3]"
-  set packageArch $argv[3]
-  set tarGzSuffix "_$argv[4]"
-
-  if test "$USE_ARM" = "Off"
-    set snippetArch ""
-    set tarGzSuffix ""
-  end
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
-    set META_EDITION "enterprise"
-
-    if test -z "$ENTERPRISE_DOWNLOAD_KEY"
-      set DOWNLOAD_LINK "/enterprise-download"
-    else
-      set DOWNLOAD_LINK "/$ENTERPRISE_DOWNLOAD_KEY"
-    end
-  else
-    set ARANGODB_EDITION "Community"
-    set ARANGODB_PKG_NAME "arangodb3"
-    set META_EDITION "community"
-    set DOWNLOAD_LINK ""
-  end
-
-  set -l DEBIAN_VERSION "$ARANGODB_DEBIAN_UPSTREAM""-$ARANGODB_DEBIAN_REVISION"
-  set -l DEBIAN_NAME_CLIENT "$ARANGODB_PKG_NAME""-client_$DEBIAN_VERSION""_$packageArch.deb"
-  set -l DEBIAN_NAME_SERVER "$ARANGODB_PKG_NAME""_$DEBIAN_VERSION""_$packageArch.deb"
-  set -l DEBIAN_NAME_DEBUG_SYMBOLS "$ARANGODB_PKG_NAME-dbg_$DEBIAN_VERSION""_$packageArch.deb"
-
-  set -l IN $argv[1]/$ARANGODB_PACKAGES/packages/$ARANGODB_EDITION/Linux/
-  set -l OUT $argv[2]/release/snippets
-
-  if test ! -f "$IN/$DEBIAN_NAME_SERVER"; echo "Debian package '$DEBIAN_NAME_SERVER' is missing"; return 1; end
-  if test ! -f "$IN/$DEBIAN_NAME_CLIENT"; echo "Debian package '$DEBIAN_NAME_CLIENT' is missing"; return 1; end
-  if test ! -f "$IN/$DEBIAN_NAME_DEBUG_SYMBOLS"; echo "Debian package '$DEBIAN_NAME_DEBUG_SYMBOLS' is missing"; return 1; end
-
-  set -l DEBIAN_SIZE_SERVER (expr (wc -c < $IN/$DEBIAN_NAME_SERVER) / 1024 / 1024)
-  set -l DEBIAN_SIZE_CLIENT (expr (wc -c < $IN/$DEBIAN_NAME_CLIENT) / 1024 / 1024)
-  set -l DEBIAN_SIZE_DEBUG_SYMBOLS (expr (wc -c < $IN/$DEBIAN_NAME_DEBUG_SYMBOLS) / 1024 / 1024)
-
-  set -l DEBIAN_SHA256_SERVER (shasum -a 256 -b < $IN/$DEBIAN_NAME_SERVER | awk '{print $1}')
-  set -l DEBIAN_SHA256_CLIENT (shasum -a 256 -b < $IN/$DEBIAN_NAME_CLIENT | awk '{print $1}')
-  set -l DEBIAN_SHA256_DEBUG_SYMBOLS (shasum -a 256 -b < $IN/$DEBIAN_NAME_DEBUG_SYMBOLS | awk '{print $1}')
-
-  set -l TARGZ_NAME_SERVER "$ARANGODB_PKG_NAME-linux-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-
-  if test ! -f "$IN/$TARGZ_NAME_SERVER"; echo "TAR.GZ '$TARGZ_NAME_SERVER' is missing"; return 1; end
-
-  set -l TARGZ_SIZE_SERVER (expr (wc -c < $IN/$TARGZ_NAME_SERVER) / 1024 / 1024)
-  set -l TARGZ_SHA256_SERVER (shasum -a 256 -b < $IN/$TARGZ_NAME_SERVER | awk '{print $1}')
-
-  set -l TARGZ_NAME_CLIENT "$ARANGODB_PKG_NAME-client-linux-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-  set -l TARGZ_SIZE_CLIENT ""
-  set -l TARGZ_SHA256_CLIENT ""
-
-  if test -f "$IN/$TARGZ_NAME_CLIENT"
-    set TARGZ_SIZE_CLIENT (expr (wc -c < $IN/$TARGZ_NAME_CLIENT) / 1024 / 1024)
-    set TARGZ_SHA256_CLIENT (shasum -a 256 -b < $IN/$TARGZ_NAME_CLIENT | awk '{print $1}')
-  end
-
-  set -l n "$OUT/download-$ARANGODB_PKG_NAME-debian$snippetArch.html"
-  set -l m "$OUT/meta-debian-$META_EDITION-$arch.json"
-
-  sed -e "s|@DEBIAN_NAME_SERVER@|$DEBIAN_NAME_SERVER|g" \
-      -e "s|@DEBIAN_NAME_CLIENT@|$DEBIAN_NAME_CLIENT|g" \
-      -e "s|@DEBIAN_NAME_DEBUG_SYMBOLS@|$DEBIAN_NAME_DEBUG_SYMBOLS|g" \
-      -e "s|@DEBIAN_SIZE_SERVER@|$DEBIAN_SIZE_SERVER|g" \
-      -e "s|@DEBIAN_SIZE_CLIENT@|$DEBIAN_SIZE_CLIENT|g" \
-      -e "s|@DEBIAN_SIZE_DEBUG_SYMBOLS@|$DEBIAN_SIZE_DEBUG_SYMBOLS|g" \
-      -e "s|@DEBIAN_SHA256_SERVER@|$DEBIAN_SHA256_SERVER|g" \
-      -e "s|@DEBIAN_SHA256_CLIENT@|$DEBIAN_SHA256_CLIENT|g" \
-      -e "s|@DEBIAN_SHA256_DEBUG_SYMBOLS@|$DEBIAN_SHA256_DEBUG_SYMBOLS|g" \
-      -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-      -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-      -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-      -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-      -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      -e "s|@DEBIAN_VERSION@|$DEBIAN_VERSION|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/debian$snippetArch.html.in > $n
-
-  and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-debian.json.in
-      sed -e "s|@DEBIAN_NAME_SERVER@|$DEBIAN_NAME_SERVER|g" \
-	  -e "s|@DEBIAN_NAME_CLIENT@|$DEBIAN_NAME_CLIENT|g" \
-	  -e "s|@DEBIAN_NAME_DEBUG_SYMBOLS@|$DEBIAN_NAME_DEBUG_SYMBOLS|g" \
-	  -e "s|@DEBIAN_SIZE_SERVER@|$DEBIAN_SIZE_SERVER|g" \
-	  -e "s|@DEBIAN_SIZE_CLIENT@|$DEBIAN_SIZE_CLIENT|g" \
-	  -e "s|@DEBIAN_SIZE_DEBUG_SYMBOLS@|$DEBIAN_SIZE_DEBUG_SYMBOLS|g" \
-	  -e "s|@DEBIAN_SHA256_SERVER@|$DEBIAN_SHA256_SERVER|g" \
-	  -e "s|@DEBIAN_SHA256_CLIENT@|$DEBIAN_SHA256_CLIENT|g" \
-	  -e "s|@DEBIAN_SHA256_DEBUG_SYMBOLS@|$DEBIAN_SHA256_DEBUG_SYMBOLS|g" \
-	  -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-	  -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-	  -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-	  -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-	  -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-	  -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-	  -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-	  -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-	  -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-	  -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-	  -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-	  -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-	  -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-	  -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-	  -e "s|@DEBIAN_VERSION@|$DEBIAN_VERSION|g" \
-	  < $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-debian.json.in > $m
-  end
-
-  and echo "Debian Snippet: $n"
-end
-
 ## #############################################################################
 ## RPM snippets
 ## #############################################################################
-
-function buildRPMSnippet
-  set snippetArch "-$argv[3]"
-  set -l arch "$argv[3]"
-  set packageArch $argv[3]
-  set tarGzSuffix "_$argv[4]"
-
-  if test "$USE_ARM" = "Off"
-    set snippetArch ""
-    set tarGzSuffix ""
-  end
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
-    set META_EDITION "enterprise"
-
-    if test -z "$ENTERPRISE_DOWNLOAD_KEY"
-      set DOWNLOAD_LINK "/enterprise-download"
-    else
-      set DOWNLOAD_LINK "/$ENTERPRISE_DOWNLOAD_KEY"
-    end
-  else
-    set ARANGODB_EDITION "Community"
-    set ARANGODB_PKG_NAME "arangodb3"
-    set META_EDITION "community"
-    set DOWNLOAD_LINK ""
-  end
-
-  set -l RPM_VERSION "$ARANGODB_RPM_UPSTREAM-$ARANGODB_RPM_REVISION"
-  set -l RPM_NAME_CLIENT "$ARANGODB_PKG_NAME-client-$RPM_VERSION.$packageArch.rpm"
-  set -l RPM_NAME_SERVER "$ARANGODB_PKG_NAME-$RPM_VERSION.$packageArch.rpm"
-  set -l RPM_NAME_DEBUG_SYMBOLS "$ARANGODB_PKG_NAME-debuginfo-$RPM_VERSION.$packageArch.rpm"
-
-  set -l IN $argv[1]/$ARANGODB_PACKAGES/packages/$ARANGODB_EDITION/Linux/
-  set -l OUT $argv[2]/release/snippets
-
-  if test ! -f "$IN/$RPM_NAME_SERVER"; echo "RPM package '$RPM_NAME_SERVER' is missing"; return 1; end
-  if test ! -f "$IN/$RPM_NAME_CLIENT"; echo "RPM package '$RPM_NAME_CLIENT' is missing"; return 1; end
-  if test ! -f "$IN/$RPM_NAME_DEBUG_SYMBOLS"; echo "RPM package '$RPM_NAME_DEBUG_SYMBOLS' is missing"; return 1; end
-
-  set -l RPM_SIZE_SERVER (expr (wc -c < $IN/$RPM_NAME_SERVER) / 1024 / 1024)
-  set -l RPM_SIZE_CLIENT (expr (wc -c < $IN/$RPM_NAME_CLIENT) / 1024 / 1024)
-  set -l RPM_SIZE_DEBUG_SYMBOLS (expr (wc -c < $IN/$RPM_NAME_DEBUG_SYMBOLS) / 1024 / 1024)
-
-  set -l RPM_SHA256_SERVER (shasum -a 256 -b < $IN/$RPM_NAME_SERVER | awk '{print $1}')
-  set -l RPM_SHA256_CLIENT (shasum -a 256 -b < $IN/$RPM_NAME_CLIENT | awk '{print $1}')
-  set -l RPM_SHA256_DEBUG_SYMBOLS (shasum -a 256 -b < $IN/$RPM_NAME_DEBUG_SYMBOLS | awk '{print $1}')
-
-  set -l TARGZ_NAME_SERVER "$ARANGODB_PKG_NAME-linux-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-
-  if test ! -f "$IN/$TARGZ_NAME_SERVER"; echo "TAR.GZ '$TARGZ_NAME_SERVER' is missing"; return 1; end
-
-  set -l TARGZ_SIZE_SERVER (expr (wc -c < $IN/$TARGZ_NAME_SERVER) / 1024 / 1024)
-  set -l TARGZ_SHA256_SERVER (shasum -a 256 -b < $IN/$TARGZ_NAME_SERVER | awk '{print $1}')
-
-  set -l TARGZ_NAME_CLIENT "$ARANGODB_PKG_NAME-client-linux-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-  set -l TARGZ_SIZE_CLIENT ""
-  set -l TARGZ_SHA256_CLIENT ""
-
-  if test -f "$IN/$TARGZ_NAME_CLIENT"
-    set TARGZ_SIZE_CLIENT (expr (wc -c < $IN/$TARGZ_NAME_CLIENT) / 1024 / 1024)
-    set TARGZ_SHA256_CLIENT (shasum -a 256 -b < $IN/$TARGZ_NAME_CLIENT | awk '{print $1}')
-  end
-
-  set -l n "$OUT/download-$ARANGODB_PKG_NAME-rpm$snippetArch.html"
-  set -l m "$OUT/meta-rpm-$META_EDITION-$arch.json"
-
-  sed -e "s|@RPM_NAME_SERVER@|$RPM_NAME_SERVER|g" \
-      -e "s|@RPM_NAME_CLIENT@|$RPM_NAME_CLIENT|g" \
-      -e "s|@RPM_NAME_DEBUG_SYMBOLS@|$RPM_NAME_DEBUG_SYMBOLS|g" \
-      -e "s|@RPM_SIZE_SERVER@|$RPM_SIZE_SERVER|g" \
-      -e "s|@RPM_SIZE_CLIENT@|$RPM_SIZE_CLIENT|g" \
-      -e "s|@RPM_SIZE_DEBUG_SYMBOLS@|$RPM_SIZE_DEBUG_SYMBOLS|g" \
-      -e "s|@RPM_SHA256_SERVER@|$RPM_SHA256_SERVER|g" \
-      -e "s|@RPM_SHA256_CLIENT@|$RPM_SHA256_CLIENT|g" \
-      -e "s|@RPM_SHA256_DEBUG_SYMBOLS@|$RPM_SHA256_DEBUG_SYMBOLS|g" \
-      -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-      -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-      -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-      -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-      -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_RPM_UPSTREAM@|$ARANGODB_RPM_UPSTREAM|g" \
-      -e "s|@ARANGODB_RPM_REVISION@|$ARANGODB_RPM_REVISION|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/rpm$snippetArch.html.in > $n
-
-  and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-rpm.json.in
-      sed -e "s|@RPM_NAME_SERVER@|$RPM_NAME_SERVER|g" \
-	  -e "s|@RPM_NAME_CLIENT@|$RPM_NAME_CLIENT|g" \
-	  -e "s|@RPM_NAME_DEBUG_SYMBOLS@|$RPM_NAME_DEBUG_SYMBOLS|g" \
-	  -e "s|@RPM_SIZE_SERVER@|$RPM_SIZE_SERVER|g" \
-	  -e "s|@RPM_SIZE_CLIENT@|$RPM_SIZE_CLIENT|g" \
-	  -e "s|@RPM_SIZE_DEBUG_SYMBOLS@|$RPM_SIZE_DEBUG_SYMBOLS|g" \
-	  -e "s|@RPM_SHA256_SERVER@|$RPM_SHA256_SERVER|g" \
-	  -e "s|@RPM_SHA256_CLIENT@|$RPM_SHA256_CLIENT|g" \
-	  -e "s|@RPM_SHA256_DEBUG_SYMBOLS@|$RPM_SHA256_DEBUG_SYMBOLS|g" \
-	  -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-	  -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-	  -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-	  -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-	  -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-	  -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-	  -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-	  -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-	  -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-	  -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-	  -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-	  -e "s|@ARANGODB_RPM_UPSTREAM@|$ARANGODB_RPM_UPSTREAM|g" \
-	  -e "s|@ARANGODB_RPM_REVISION@|$ARANGODB_RPM_REVISION|g" \
-	  -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-	  -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-	  -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-	  < $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-rpm.json.in > $m
-  end
-
-  and echo "RPM Snippet: $n"
-
-  and set -l n "$OUT/download-$ARANGODB_PKG_NAME-suse$snippetArch.html"
-
-  and sed -e "s|@RPM_NAME_SERVER@|$RPM_NAME_SERVER|g" \
-      -e "s|@RPM_NAME_CLIENT@|$RPM_NAME_CLIENT|g" \
-      -e "s|@RPM_NAME_DEBUG_SYMBOLS@|$RPM_NAME_DEBUG_SYMBOLS|g" \
-      -e "s|@RPM_SIZE_SERVER@|$RPM_SIZE_SERVER|g" \
-      -e "s|@RPM_SIZE_CLIENT@|$RPM_SIZE_CLIENT|g" \
-      -e "s|@RPM_SIZE_DEBUG_SYMBOLS@|$RPM_SIZE_DEBUG_SYMBOLS|g" \
-      -e "s|@RPM_SHA256_SERVER@|$RPM_SHA256_SERVER|g" \
-      -e "s|@RPM_SHA256_CLIENT@|$RPM_SHA256_CLIENT|g" \
-      -e "s|@RPM_SHA256_DEBUG_SYMBOLS@|$RPM_SHA256_DEBUG_SYMBOLS|g" \
-      -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-      -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-      -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-      -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-      -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_RPM_UPSTREAM@|$ARANGODB_RPM_UPSTREAM|g" \
-      -e "s|@ARANGODB_RPM_REVISION@|$ARANGODB_RPM_REVISION|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/suse$snippetArch.html.in > $n
-
-  and echo "SUSE Snippet: $n"
-end
 
 ## #############################################################################
 ## TAR snippets
@@ -1521,7 +1196,7 @@ function buildTarGzSnippet
 
   if test "$ENTERPRISEEDITION" = "On"
     set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
+    set ARANGODB_PKG_NAME "arangodb"$ARANGODB_VERSION_MAJOR"e"
     set META_EDITION "enterprise"
 
     if test -z "$ENTERPRISE_DOWNLOAD_KEY"
@@ -1599,233 +1274,21 @@ end
 ## bundle snippets
 ## #############################################################################
 
-function buildBundleSnippet
-  set snippetArch "-$argv[3]"
-  set -l arch "$argv[3]"
-  set packageArch $argv[3]
-  set tarGzSuffix "_$argv[3]"
-
-  if test "$USE_ARM" = "Off"
-    set snippetArch ""
-    set tarGzSuffix ""
-  end
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
-    set META_EDITION "enterprise"
-
-    if test -z "$ENTERPRISE_DOWNLOAD_KEY"
-      set DOWNLOAD_LINK "/enterprise-download"
-    else
-      set DOWNLOAD_LINK "/$ENTERPRISE_DOWNLOAD_KEY"
-    end
-  else
-    set ARANGODB_EDITION "Community"
-    set ARANGODB_PKG_NAME "arangodb3"
-    set META_EDITION "community"
-    set DOWNLOAD_LINK ""
-  end
-
-  set -l IN $argv[1]/$ARANGODB_PACKAGES/packages/$ARANGODB_EDITION/MacOSX/
-  set -l OUT $argv[2]/release/snippets
-
-  set -l BUNDLE_NAME_SERVER ""
-  set -l BUNDLE_SIZE_SERVER ""
-  set -l BUNDLE_SHA256_SERVER ""
-  set -l TARGZ_NAME_SERVER ""
-  set -l TARGZ_SIZE_SERVER ""
-  set -l TARGZ_SHA256_SERVER ""
-
-  if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 10
-    set BUNDLE_NAME_SERVER "$ARANGODB_PKG_NAME-$ARANGODB_DARWIN_UPSTREAM.$packageArch.dmg"
-    if test ! -f "$IN/$BUNDLE_NAME_SERVER"; echo "DMG package '$BUNDLE_NAME_SERVER' is missing"; return 1; end
-
-    set BUNDLE_SIZE_SERVER (expr (wc -c < $IN/$BUNDLE_NAME_SERVER | tr -d " ") / 1024 / 1024)
-    set BUNDLE_SHA256_SERVER (shasum -a 256 -b < $IN/$BUNDLE_NAME_SERVER | awk '{print $1}')
-
-    set TARGZ_NAME_SERVER "$ARANGODB_PKG_NAME-macos-$ARANGODB_VERSION$tarGzSuffix.tar.gz"
-
-    if test ! -f "$IN/$TARGZ_NAME_SERVER"; echo "TAR.GZ '$TARGZ_NAME_SERVER' is missing"; return 1; end
-
-    set TARGZ_SIZE_SERVER (expr (wc -c < $IN/$TARGZ_NAME_SERVER | tr -d " ") / 1024 / 1024)
-    set TARGZ_SHA256_SERVER (shasum -a 256 -b < $IN/$TARGZ_NAME_SERVER | awk '{print $1}')
-  end
-
-  set -l TARGZ_NAME_CLIENT "$ARANGODB_PKG_NAME-client-macos-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-  set -l TARGZ_SIZE_CLIENT ""
-  set -l TARGZ_SHA256_CLIENT ""
-
-  if test -f "$IN/$TARGZ_NAME_CLIENT"
-    set TARGZ_SIZE_CLIENT (expr (wc -c < $IN/$TARGZ_NAME_CLIENT) / 1024 / 1024)
-    set TARGZ_SHA256_CLIENT (shasum -a 256 -b < $IN/$TARGZ_NAME_CLIENT | awk '{print $1}')
-  end
-
-  set -l n "$OUT/download-$ARANGODB_PKG_NAME-macosx$snippetArch.html"
-  set -l m "$OUT/meta-bundle-$META_EDITION-$arch.json"
-
-  sed -e "s|@BUNDLE_NAME_SERVER@|$BUNDLE_NAME_SERVER|g" \
-      -e "s|@BUNDLE_SIZE_SERVER@|$BUNDLE_SIZE_SERVER|g" \
-      -e "s|@BUNDLE_SHA256_SERVER@|$BUNDLE_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-      -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-      -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-      -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-      -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/macosx$snippetArch.html.in > $n
-
-  and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-bundle.json.in
-      sed -e "s|@BUNDLE_NAME_SERVER@|$BUNDLE_NAME_SERVER|g" \
-          -e "s|@BUNDLE_SIZE_SERVER@|$BUNDLE_SIZE_SERVER|g" \
-          -e "s|@BUNDLE_SHA256_SERVER@|$BUNDLE_SHA256_SERVER|g" \
-          -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-          -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-          -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-          -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-          -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-          -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-          -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-          -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-          -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-          -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-          -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-          -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-          -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-          -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-          < $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-bundle.json.in > $m
-  end
-
-  and echo "MacOSX Bundle Snippet: $n"
-end
-
 ## #############################################################################
 ## windows snippets
 ## #############################################################################
-
-function buildWindowsSnippet
-  set snippetArch "-$argv[3]"
-  set -l arch "$argv[3]"
-  set packageArch $argv[3]
-
-  if test "$USE_ARM" = "Off"
-    set snippetArch ""
-  end
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_EDITION_LC "enterprise"
-    set ARANGODB_PKG_NAME "ArangoDB3e"
-    set META_EDITION "enterprise"
-
-    if test -z "$ENTERPRISE_DOWNLOAD_KEY"
-      set DOWNLOAD_LINK "/enterprise-download"
-    else
-      set DOWNLOAD_LINK "/$ENTERPRISE_DOWNLOAD_KEY"
-    end
-  else
-    set ARANGODB_EDITION "Community"
-    set ARANGODB_EDITION_LC "community"
-    set ARANGODB_PKG_NAME "ArangoDB3"
-    set META_EDITION "community"
-    set DOWNLOAD_LINK ""
-  end
-
-  set -l WINDOWS_NAME_SERVER_EXE "$ARANGODB_PKG_NAME-$ARANGODB_VERSION""_$packageArch.exe"
-  set -l WINDOWS_NAME_SERVER_ZIP "$ARANGODB_PKG_NAME-$ARANGODB_VERSION""_$packageArch.zip"
-  set -l WINDOWS_NAME_CLIENT_EXE "$ARANGODB_PKG_NAME-client-$ARANGODB_VERSION""_$packageArch.exe"
-
-  set -l IN $argv[1]/$ARANGODB_PACKAGES/packages/$ARANGODB_EDITION/Windows/
-  set -l OUT $argv[2]/release/snippets
-
-  if test ! -f "$IN/$WINDOWS_NAME_SERVER_EXE"; echo "Windows server exe package '$WINDOWS_NAME_SERVER_EXE' is missing"; return 1; end
-  if test ! -f "$IN/$WINDOWS_NAME_SERVER_ZIP"; echo "Windows server zip package '$WINDOWS_NAME_SERVER_ZIP' is missing"; return 1; end
-  if test ! -f "$IN/$WINDOWS_NAME_CLIENT_EXE"; echo "Windows client exe package '$WINDOWS_NAME_CLIENT_EXE' is missing"; return 1; end
-
-  set -l WINDOWS_SIZE_SERVER_EXE (expr (wc -c < $IN/$WINDOWS_NAME_SERVER_EXE | tr -d " ") / 1024 / 1024)
-  set -l WINDOWS_SHA256_SERVER_EXE (shasum -a 256 -b < $IN/$WINDOWS_NAME_SERVER_EXE | awk '{print $1}')
-
-  set -l WINDOWS_SIZE_SERVER_ZIP (expr (wc -c < $IN/$WINDOWS_NAME_SERVER_ZIP | tr -d " ") / 1024 / 1024)
-  set -l WINDOWS_SHA256_SERVER_ZIP (shasum -a 256 -b < $IN/$WINDOWS_NAME_SERVER_ZIP | awk '{print $1}')
-
-  set -l WINDOWS_SIZE_CLIENT_EXE (expr (wc -c < $IN/$WINDOWS_NAME_CLIENT_EXE | tr -d " ") / 1024 / 1024)
-  set -l WINDOWS_SHA256_CLIENT_EXE (shasum -a 256 -b < $IN/$WINDOWS_NAME_CLIENT_EXE | awk '{print $1}')
-
-  set -l n "$OUT/download-windows$snippetArch-$ARANGODB_EDITION_LC.html"
-  set -l m "$OUT/meta-windows-$META_EDITION-$arch.json"
-
-  sed -e "s|@WINDOWS_NAME_SERVER_EXE@|$WINDOWS_NAME_SERVER_EXE|g" \
-      -e "s|@WINDOWS_SIZE_SERVER_EXE@|$WINDOWS_SIZE_SERVER_EXE|g" \
-      -e "s|@WINDOWS_SHA256_SERVER_EXE@|$WINDOWS_SHA256_SERVER_EXE|g" \
-      -e "s|@WINDOWS_NAME_SERVER_ZIP@|$WINDOWS_NAME_SERVER_ZIP|g" \
-      -e "s|@WINDOWS_SIZE_SERVER_ZIP@|$WINDOWS_SIZE_SERVER_ZIP|g" \
-      -e "s|@WINDOWS_SHA256_SERVER_ZIP@|$WINDOWS_SHA256_SERVER_ZIP|g" \
-      -e "s|@WINDOWS_NAME_CLIENT_EXE@|$WINDOWS_NAME_CLIENT_EXE|g" \
-      -e "s|@WINDOWS_SIZE_CLIENT_EXE@|$WINDOWS_SIZE_CLIENT_EXE|g" \
-      -e "s|@WINDOWS_SHA256_CLIENT_EXE@|$WINDOWS_SHA256_CLIENT_EXE|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/windows$snippetArch.html.in > $n
-
-  and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-windows.json.in
-      sed -e "s|@WINDOWS_NAME_SERVER_EXE@|$WINDOWS_NAME_SERVER_EXE|g" \
-	  -e "s|@WINDOWS_SIZE_SERVER_EXE@|$WINDOWS_SIZE_SERVER_EXE|g" \
-	  -e "s|@WINDOWS_SHA256_SERVER_EXE@|$WINDOWS_SHA256_SERVER_EXE|g" \
-	  -e "s|@WINDOWS_NAME_SERVER_ZIP@|$WINDOWS_NAME_SERVER_ZIP|g" \
-	  -e "s|@WINDOWS_SIZE_SERVER_ZIP@|$WINDOWS_SIZE_SERVER_ZIP|g" \
-	  -e "s|@WINDOWS_SHA256_SERVER_ZIP@|$WINDOWS_SHA256_SERVER_ZIP|g" \
-	  -e "s|@WINDOWS_NAME_CLIENT_EXE@|$WINDOWS_NAME_CLIENT_EXE|g" \
-	  -e "s|@WINDOWS_SIZE_CLIENT_EXE@|$WINDOWS_SIZE_CLIENT_EXE|g" \
-	  -e "s|@WINDOWS_SHA256_CLIENT_EXE@|$WINDOWS_SHA256_CLIENT_EXE|g" \
-	  -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-	  -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-	  -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-	  -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-	  -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-	  -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-	  -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-	  -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-windows.json.in > $m
-  end
-
-  and echo "Windows Snippet: $n"
-end
 
 ## #############################################################################
 ## docker snippets
 ## #############################################################################
 
 function buildDockerSnippet
-  if test "$ENTERPRISEEDITION" = "On"
-    set edition enterprise
-    set repo enterprise
-  else
-    set edition community
-    set repo arangodb
-  end
+  # publishing moves every release, previews included, to arangodb/<image>
+  set -g DOCKER_IMAGE_CLIENT arangodb/client-tools:$DOCKER_TAG
+  set -g DOCKER_IMAGE_FIPS arangodb/core-fips:$DOCKER_TAG
 
-  if test "$RELEASE_TYPE" = "stable"
-    set DOCKER_IMAGE arangodb/$repo:$DOCKER_TAG
-  else
-    set DOCKER_IMAGE arangodb/$repo-preview:$DOCKER_TAG
-  end
-
-  transformDockerSnippet $edition $DOCKER_IMAGE $argv[1]
-  and transformK8SSnippet $edition $DOCKER_IMAGE $argv[1]
+  transformDockerSnippet enterprise arangodb/core:$DOCKER_TAG $argv[1]
+  and transformK8SSnippet enterprise arangodb/core:$DOCKER_TAG $argv[1]
 end
 
 function transformDockerSnippet
@@ -1836,16 +1299,16 @@ function transformDockerSnippet
 
   if test "$ENTERPRISEEDITION" = "On"
     set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
+    set ARANGODB_PKG_NAME "arangodb"$ARANGODB_VERSION_MAJOR"e"
   else
     set ARANGODB_EDITION "Community"
-    set ARANGODB_PKG_NAME "arangodb3e"
+    set ARANGODB_PKG_NAME "arangodb"$ARANGODB_VERSION_MAJOR"e"
   end
 
   set -l n "$OUT/download-docker-$edition.html"
   set -l m "$OUT/meta-docker-$edition.json"
 
-  sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" \
+  sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
       -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
       -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
       -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
@@ -1858,7 +1321,7 @@ function transformDockerSnippet
       < $WORKDIR/snippets/$ARANGODB_SNIPPETS/docker.$edition.html.in > $n
 
   and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-docker.json.in
-      sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" \
+      sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
       -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
       -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
       -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
@@ -1882,7 +1345,7 @@ function transformK8SSnippet
 
   if test "$ENTERPRISEEDITION" = "On"
     set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
+    set ARANGODB_PKG_NAME "arangodb"$ARANGODB_VERSION_MAJOR"e"
   else
     set ARANGODB_EDITION "Community"
     set ARANGODB_PKG_NAME "arangodb3"
@@ -1891,7 +1354,7 @@ function transformK8SSnippet
   set -l n "$OUT/download-k8s-$edition.html"
   set -l m "$OUT/meta-k8s-$edition.json"
 
-  sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" \
+  sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
       -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
       -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
       -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
@@ -1904,7 +1367,7 @@ function transformK8SSnippet
       < $WORKDIR/snippets/$ARANGODB_SNIPPETS/k8s.$edition.html.in > $n
 
   and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-k8s.json.in
-      sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" \
+      sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
 	  -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
 	  -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
 	  -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \

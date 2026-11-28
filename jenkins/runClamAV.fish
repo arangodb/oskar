@@ -122,7 +122,9 @@ function scan
   end
 end
 
-for i in (find $SOURCE ! -name "*.clamav" -a ! -name "*.asc" -a -type f | fgrep -v .revoked)
+# packages only: the security reports, SBOMs, signatures and the summary written
+# next to them (408a, 404) are not packages and would stop the scan
+for i in (find $SOURCE -name "*.tar.gz" -a -type f | fgrep -v .revoked)
   scan $i
 end
 

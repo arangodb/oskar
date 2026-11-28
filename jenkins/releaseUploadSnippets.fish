@@ -33,17 +33,40 @@ echo "<html><body></body></html>" > /tmp/index.html
 
 function uploadMeta
   cd /mnt/buildfiles/stage2
-  and if test "$ARANGODB_VERSION_MAJOR" -eq 3
-        if test "$ARANGODB_VERSION_MINOR" -le 11; or begin; test "$ARANGODB_VERSION_MINOR" -eq 12; and test "$ARANGODB_VERSION_PATCH" -lt 5; end
-          gsutil cp $ARANGODB_PACKAGES/snippets/Community/meta.json gs://$META/wpv0cu548xhrw6h5carxr7s0rt8an71388mvx05znw/meta-community-$ARANGODB_PACKAGES.json
-        end
-      end
   and gsutil cp $ARANGODB_PACKAGES/snippets/Enterprise/meta.json gs://$META/wpv0cu548xhrw6h5carxr7s0rt8an71388mvx05znw/meta-enterprise-$ARANGODB_PACKAGES.json
   and gsutil cp /tmp/index.html gs://$META/index.html
 end
 
+# the arango.ai/downloads feed (download-hub-v2.json): add this release (or
+# preview) from the same meta.json plus what only stage2 knows (debug symbols
+# TAR.GZ, .asc/SBOM presence); the source's scripts/packaging/download-hub.py
+# writes with if-generation-match and keeps exactly one .backup
+function updateDownloadHub
+  set -l tool $WORKDIR/work/ArangoDB/scripts/packaging/download-hub.py
+  if not test -f $tool
+    echo "FATAL: $RELEASE_TAG has no scripts/packaging/download-hub.py, download hub not updated"
+    return 1
+  end
+  # 502 moves the images in parallel, so the FIPS image may still be -preview
+  set -l fips no
+  if "$DOCKER" manifest inspect arangodb/core-fips:$DOCKER_TAG > /dev/null 2>&1
+    or "$DOCKER" manifest inspect arangodb/core-fips-preview:$DOCKER_TAG > /dev/null 2>&1
+    set fips yes
+  end
+  set -l community
+  if test -f /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
+    set community --source-meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
+  end
+  echo "updating the download hub feed (FIPS image: $fips)"
+  python3 $tool release \
+    --meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Enterprise/meta.json $community \
+    --pkg-dir /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/packages/Enterprise/Linux \
+    --fips $fips
+end
+
 # there might be internet hickups
 uploadMeta
+and updateDownloadHub
 
 set -l s $status
 unlockDirectory
