@@ -42,8 +42,38 @@ function uploadMeta
   and gsutil cp /tmp/index.html gs://$META/index.html
 end
 
+# the arango.ai/downloads feed (download-hub-v2.json), 3.12+: add this release
+# (or preview) from the same meta.json; the release tag's own
+# scripts/packaging/download-hub.py writes with if-generation-match and keeps
+# exactly one .backup (tags without it are skipped with a warning)
+function updateDownloadHub
+  if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -lt 12
+    return 0
+  end
+  set -l tool $WORKDIR/work/ArangoDB/scripts/packaging/download-hub.py
+  if not test -f $tool
+    echo "WARNING: $RELEASE_TAG has no scripts/packaging/download-hub.py, download hub not updated"
+    return 0
+  end
+  set -l deb no
+  if "$DOCKER" manifest inspect arangodb/enterprise:$DOCKER_TAG-deb > /dev/null 2>&1
+    or "$DOCKER" manifest inspect arangodb/enterprise-preview:$DOCKER_TAG-deb > /dev/null 2>&1
+    set deb yes
+  end
+  set -l community
+  if test -f /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
+    set community --source-meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
+  end
+  echo "updating the download hub feed (Debian based image: $deb)"
+  python3 $tool release \
+    --hub gs://$META/wpv0cu548xhrw6h5carxr7s0rt8an71388mvx05znw/download-hub-v2.json \
+    --meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Enterprise/meta.json $community \
+    --fips no --deb-image $deb
+end
+
 # there might be internet hickups
 uploadMeta
+and updateDownloadHub
 
 set -l s $status
 unlockDirectory
