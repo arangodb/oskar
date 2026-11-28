@@ -1137,12 +1137,14 @@ function buildObjectfilesSnippet
 
   set -l OBJECTFILES_SHA256_TAR_GZ (shasum -a 256 -b < $IN/$OBJECTFILES_TAR_GZ | awk '{print $1}')
 
+  set -l SIGNATURE_SUFFIX (suffixesIfAll $IN ".asc" $OBJECTFILES_TAR_GZ)
+
   set -l n "$OUT/download-objectfiles-$META_EDITION$snippetArch.html"
   set -l m "$OUT/meta-objectfiles-$META_EDITION-$arch.json"
 
   sed -e "s|@OBJECTFILES_TAR_GZ@|$OBJECTFILES_TAR_GZ|g" \
       -e "s|@OBJECTFILES_SIZE_TAR_GZ@|$OBJECTFILES_SIZE_TAR_GZ|g" \
-      -e "s|@OBJECTFILES_SHA256_TAR_GZ@|$OBJECTFILES_SHA256_TAR_GZ|g" \
+      -e "s|@OBJECTFILES_SHA256_TAR_GZ@|$OBJECTFILES_SHA256_TAR_GZ|g" -e "s|@SIGNATURE_SUFFIX@|$SIGNATURE_SUFFIX|g" \
       -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
       -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
       -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
@@ -1156,7 +1158,7 @@ function buildObjectfilesSnippet
   and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-objectfiles.json.in
       sed -e "s|@OBJECTFILES_TAR_GZ@|$OBJECTFILES_TAR_GZ|g" \
       	  -e "s|@OBJECTFILES_SIZE_TAR_GZ@|$OBJECTFILES_SIZE_TAR_GZ|g" \
-      	  -e "s|@OBJECTFILES_SHA256_TAR_GZ@|$OBJECTFILES_SHA256_TAR_GZ|g" \
+      	  -e "s|@OBJECTFILES_SHA256_TAR_GZ@|$OBJECTFILES_SHA256_TAR_GZ|g" -e "s|@SIGNATURE_SUFFIX@|$SIGNATURE_SUFFIX|g" \
           -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
           -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
           -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
@@ -1183,6 +1185,19 @@ end
 ## #############################################################################
 ## TAR snippets
 ## #############################################################################
+
+function suffixesIfAll
+  # prints the suffixes if every given file in <dir> has all of them
+  set -l dir $argv[1]
+  set -l suffixes $argv[2]
+  for f in $argv[3..-1]
+    test -n "$f"; or continue
+    for s in (string split " " -- $suffixes)
+      test -f "$dir/$f$s"; or return 0
+    end
+  end
+  echo $suffixes
+end
 
 function buildTarGzSnippet
   set snippetArch "-$argv[3]"
@@ -1230,6 +1245,22 @@ function buildTarGzSnippet
     set TARGZ_SHA256_CLIENT (shasum -a 256 -b < $IN/$TARGZ_NAME_CLIENT | awk '{print $1}')
   end
 
+  set -l TARGZ_NAME_DEBUG_SYMBOLS "$ARANGODB_PKG_NAME-dbg-linux-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
+  set -l TARGZ_SIZE_DEBUG_SYMBOLS ""
+  set -l TARGZ_SHA256_DEBUG_SYMBOLS ""
+
+  if test -f "$IN/$TARGZ_NAME_DEBUG_SYMBOLS"
+    set TARGZ_SIZE_DEBUG_SYMBOLS (expr (wc -c < $IN/$TARGZ_NAME_DEBUG_SYMBOLS) / 1024 / 1024)
+    set TARGZ_SHA256_DEBUG_SYMBOLS (shasum -a 256 -b < $IN/$TARGZ_NAME_DEBUG_SYMBOLS | awk '{print $1}')
+  else
+    set TARGZ_NAME_DEBUG_SYMBOLS ""
+  end
+
+  set -l packages $TARGZ_NAME_SERVER $TARGZ_NAME_CLIENT $TARGZ_NAME_DEBUG_SYMBOLS
+  set -l SIGNATURE_SUFFIX (suffixesIfAll $IN ".asc" $packages)
+  set -l SBOM_SUFFIXES (suffixesIfAll $IN ".sbom.cdx.json .sbom.spdx.json" $packages)
+  set -l TRIVY_SUFFIXES (suffixesIfAll $IN ".trivy.json .trivy.log" $packages)
+
   set -l n "$OUT/download-$ARANGODB_PKG_NAME-linux$snippetArch.html"
   set -l m "$OUT/meta-tgz-$META_EDITION-$arch.json"
 
@@ -1256,6 +1287,12 @@ function buildTarGzSnippet
 	  -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
 	  -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
 	  -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
+	  -e "s|@TARGZ_NAME_DEBUG_SYMBOLS@|$TARGZ_NAME_DEBUG_SYMBOLS|g" \
+	  -e "s|@TARGZ_SIZE_DEBUG_SYMBOLS@|$TARGZ_SIZE_DEBUG_SYMBOLS|g" \
+	  -e "s|@TARGZ_SHA256_DEBUG_SYMBOLS@|$TARGZ_SHA256_DEBUG_SYMBOLS|g" \
+	  -e "s|@SIGNATURE_SUFFIX@|$SIGNATURE_SUFFIX|g" \
+	  -e "s|@SBOM_SUFFIXES@|$SBOM_SUFFIXES|g" \
+	  -e "s|@TRIVY_SUFFIXES@|$TRIVY_SUFFIXES|g" \
 	  -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
 	  -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
 	  -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
@@ -1285,7 +1322,16 @@ end
 function buildDockerSnippet
   # publishing moves every release, previews included, to arangodb/<image>
   set -g DOCKER_IMAGE_CLIENT arangodb/client-tools:$DOCKER_TAG
-  set -g DOCKER_IMAGE_FIPS arangodb/core-fips:$DOCKER_TAG
+  set -g DOCKER_IMAGE_FIPS ""
+  if "$DOCKER" manifest inspect arangodb/core-fips-preview:$DOCKER_TAG > /dev/null 2>&1
+    or "$DOCKER" manifest inspect arangodb/core-fips:$DOCKER_TAG > /dev/null 2>&1
+    set -g DOCKER_IMAGE_FIPS arangodb/core-fips:$DOCKER_TAG
+  end
+  if test -z "$ENTERPRISE_DOWNLOAD_KEY"
+    set -g DOCKER_REPORTS_URL "https://download.arangodb.com/enterprise-download/$ARANGODB_REPO/Enterprise/Docker/"
+  else
+    set -g DOCKER_REPORTS_URL "https://download.arangodb.com/$ENTERPRISE_DOWNLOAD_KEY/$ARANGODB_REPO/Enterprise/Docker/"
+  end
 
   transformDockerSnippet enterprise arangodb/core:$DOCKER_TAG $argv[1]
   and transformK8SSnippet enterprise arangodb/core:$DOCKER_TAG $argv[1]
@@ -1308,7 +1354,12 @@ function transformDockerSnippet
   set -l n "$OUT/download-docker-$edition.html"
   set -l m "$OUT/meta-docker-$edition.json"
 
-  sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
+  set -l nofips
+  if test -z "$DOCKER_IMAGE_FIPS"
+    set nofips -e 's|, the server built for FIPS 140-3 mode (<code>@DOCKER_IMAGE_FIPS@</code>)||'
+  end
+
+  sed $nofips -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
       -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
       -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
       -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
@@ -1322,6 +1373,7 @@ function transformDockerSnippet
 
   and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-docker.json.in
       sed -e "s|@DOCKER_IMAGE@|$DOCKER_IMAGE|g" -e "s|@DOCKER_IMAGE_CLIENT@|$DOCKER_IMAGE_CLIENT|g" -e "s|@DOCKER_IMAGE_FIPS@|$DOCKER_IMAGE_FIPS|g" \
+      -e "s|@DOCKER_REPORTS_URL@|$DOCKER_REPORTS_URL|g" \
       -e "s|@ARANGODB_LICENSE_KEY@|$ARANGODB_LICENSE_KEY|g" \
       -e "s|@ARANGODB_LICENSE_KEY_BASE64@|$ARANGODB_LICENSE_KEY_BASE64|g" \
       -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
@@ -1670,7 +1722,7 @@ function findArangoDBVersion
 
       set -xg ARANGODB_TGZ_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
 
-      set -xg ARANGODB_REPO "arangodb""$ARANGODB_VERSION_MAJOR""$ARANGODB_VERSION_MINOR-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
+      set -xg ARANGODB_REPO "arangodb""$ARANGODB_VERSION_MAJOR""$ARANGODB_VERSION_MINOR"
 
       set -xg DOCKER_TAG "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
 

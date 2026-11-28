@@ -678,13 +678,17 @@ function runMiniChaos
 
   set -l package "$argv[1]"
   set -l duration "$argv[2]"
+  # the server package has no arangosh, the client tools package has it
+  set -l client (string replace -- '-linux-' '-client-linux-' $package)
 
   mkdir -p $WORKDIR/work/mini-chaos
 
   test -e $WORKDIR/work/{$package}.tar.gz
+  and test -e $WORKDIR/work/{$client}.tar.gz
   and rm -rf $WORKDIR/work/mini-chaos/$package
   and mkdir -p $WORKDIR/work/mini-chaos/$package/ArangoDB
   and tar -xf $WORKDIR/work/{$package}.tar.gz --strip-components=1 -C $WORKDIR/work/mini-chaos/$package/ArangoDB
+  and tar -xf $WORKDIR/work/{$client}.tar.gz --strip-components=1 -C $WORKDIR/work/mini-chaos/$package/ArangoDB
   and checkoutMiniChaos
   and rm -rf "$WORKDIR/work/mini-chaos/$package/output"
   and mkdir -p "$WORKDIR/work/mini-chaos/$package/output"
@@ -702,25 +706,14 @@ end
 ## #############################################################################
 
 function makeTestPackageLinux
-  test (findMinimalDebugInfo) = "On"
-  and begin
-    packageStripExceptArangod
-    minimalDebugInfoOn
-  end
-  or begin
-    packageStripAll
-    minimalDebugInfoOff
-  end
-  echo ""
-
+  # the regular 4.0 build and TAR.GZ packages (server + client tools), the
+  # build puts starter and rclone into the install tree itself
   findArangoDBVersion
   and sanOff
   and releaseMode
-  and set -xg NOSTRIP 1
+  and enterprise
   and buildStaticArangoDB
-  and downloadStarter
-  and if test "$ENTERPRISEEDITION" = "On"; downloadRclone; end
-  and buildTarGzServerLinuxTestPackage
+  and buildTarGzPackage40
 
   if test $status -ne 0
     echo Building test package failed, stopping!
@@ -728,63 +721,24 @@ function makeTestPackageLinux
   end
 end
 
-function buildTarGzServerLinuxTestPackage
-  # This assumes that a static build has already happened
-  # Must have set ARANGODB_TGZ_UPSTREAM
-  # for example by running findArangoDBVersion.
-  set -l v "$ARANGODB_TGZ_UPSTREAM"
-  set -l name
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set name arangodb3e
-  else
-    set name arangodb3
-  end
-
-  pushd $WORKDIR/work
-  and rm -rf targz
-  and mkdir targz
-  and cd $WORKDIR/work/ArangoDB/build/install
-  and cp -a * $WORKDIR/work/targz
-  and cd $WORKDIR/work/targz
-  and rm -rf bin
-  and cp -a $WORKDIR/binForTarGz bin
-  and find bin "(" -name "*.bak" -o -name "*~" ")" -delete
-  and cp bin/README.linux.server ./README
-  and sed -i$suffix -E "s/@ARANGODB_PACKAGE_NAME@/$name-$os-$v$arch/g" README
-  and rm -rf ./README.bak
-  and prepareInstall $WORKDIR/work/targz
-  and rm -rf "$WORKDIR/work/$name-$v"
-  and cp -r $WORKDIR/work/targz "$WORKDIR/work/$name-$v"
-  and cd $WORKDIR/work
-  or begin ; popd ; return 1 ; end
-
-  rm -rf "$name-linux-$v"
-  and ln -s "$name-$v" "$name-linux-$v"
-  and tar -c -z -f "$WORKDIR/work/$name-linux-$v.tar.gz" -h --exclude "etc" --exclude "var" --exclude "bin/README*" "$name-linux-$v"
-  and rm -rf "$name-linux-$v"
-  set s $status
-
-  popd
-  echo "$WORKDIR/work/$name-linux-$v.tar.gz"
-  and return $s
-  or begin ; popd ; return 1 ; end
-end
-
 function getTestPackageLinuxName
-  # This assumes that a static build has already happened
-  # Must have set ARANGODB_TGZ_UPSTREAM
-  # for example by running findArangoDBVersion.
-  set -l v "$ARANGODB_TGZ_UPSTREAM"
-  set -l name
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set name arangodb3e
-  else
-    set name arangodb3
+  # the server TAR.GZ that scripts/packaging/build-targz.sh wrote (it derives
+  # the version itself), newest first, without .tar.gz
+  set -l suffix _x86_64
+  switch (uname -m)
+    case aarch64 arm64
+      set suffix _arm64
   end
-
-  echo "$name-linux-$v"
+  set -l all $WORKDIR/work/arangodb4e-linux-*$suffix.tar.gz
+  set -l found (string match -v '*object_files*' -- $all)
+  if test (count $found) -gt 1
+    set found (ls -t $found)
+  end
+  if test (count $found) -eq 0
+    echo "arangodb4e-linux-$ARANGODB_TGZ_UPSTREAM$suffix"
+    return 1
+  end
+  basename $found[1] .tar.gz
 end
 
 ## #############################################################################

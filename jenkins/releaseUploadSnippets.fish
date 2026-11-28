@@ -59,6 +59,7 @@ function updateDownloadHub
   end
   echo "updating the download hub feed (FIPS image: $fips)"
   python3 $tool release \
+    --hub gs://$META/wpv0cu548xhrw6h5carxr7s0rt8an71388mvx05znw/download-hub-v2.json \
     --meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Enterprise/meta.json $community \
     --pkg-dir /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/packages/Enterprise/Linux \
     --fips $fips

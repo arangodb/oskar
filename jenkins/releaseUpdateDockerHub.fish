@@ -8,10 +8,11 @@ end
 
 # Images: arangodb/core, arangodb/client-tools and (if built) arangodb/core-fips.
 # stable:  arangodb/<repo>-preview:<tag> is copied to arangodb/<repo>:<tag>,
-#          :<major>.<minor> and (RELEASE_IS_HEAD) :latest
+#          :<major>.<minor> and (RELEASE_IS_HEAD) :<major> and :latest
 # preview: (alpha, beta, rc) arangodb/<repo>-preview:<tag> is moved to
 #          arangodb/<repo>:<tag>: copied, then the preview tags are removed;
-#          :<major>.<minor> and :latest are left alone
+#          :<major>, :<major>.<minor>, :<major>.<minor>.<patch> and :latest
+#          are left alone
 if test "$RELEASE_TYPE" = "stable"
   echo "publishing a stable version, updating docker hub"
 else if test "$RELEASE_TYPE" = "preview"
@@ -83,13 +84,15 @@ function updateDockerHub
   eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:$tag"
   and eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
   and if test "$RELEASE_IS_HEAD" = "true"
-        eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:latest"
+        eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:$ARANGODB_VERSION_MAJOR"
+        and eval "$REGCTL_COPY arangodb/$from:$tag arangodb/$to:latest"
       end
   and if test "$GCR_REG" = "On"
         eval "$REGCTL_COPY arangodb/$to:$tag $GCR_REG_PREFIX""arangodb/$to:$tag"
         and eval "$REGCTL_COPY arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR $GCR_REG_PREFIX""arangodb/$to:$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
         and if test "$RELEASE_IS_HEAD" = "true"
-              eval "$REGCTL_COPY arangodb/$to:latest $GCR_REG_PREFIX""arangodb/$to:latest"
+              eval "$REGCTL_COPY arangodb/$to:$ARANGODB_VERSION_MAJOR $GCR_REG_PREFIX""arangodb/$to:$ARANGODB_VERSION_MAJOR"
+              and eval "$REGCTL_COPY arangodb/$to:latest $GCR_REG_PREFIX""arangodb/$to:latest"
             end
       end
 end
