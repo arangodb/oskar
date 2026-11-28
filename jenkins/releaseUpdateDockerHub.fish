@@ -104,6 +104,16 @@ and findArangoDBVersion
 and downloadLatestRegctl
 or begin ; unlockDirectory ; exit 1 ; end
 
+# a pre-release is always published as preview: only its own tag, never
+# :<major>, :<major>.<minor>, :<major>.<minor>.<patch> or :latest
+switch "$ARANGODB_VERSION_RELEASE_TYPE"
+  case alpha beta milestone preview rc
+    if test "$RELEASE_TYPE" != "preview"
+      echo "$ARANGODB_VERSION is a pre-release, publishing it as preview (RELEASE_TYPE was '$RELEASE_TYPE')"
+      set -g RELEASE_TYPE preview
+    end
+end
+
 set -l s 0
 if test "$UPDATE_ENTERPRISE" = "true"
   for repo in core client-tools core-fips
