@@ -34,7 +34,7 @@ function createMeta
   set -l filter $argv[2]
   begin
     echo "{"
-    for file in (ls -1 $dir/$filter | sort)
+    for file in $dir/(ls -1 $dir | string match -- $filter | sort)
       set key (echo $file | sed -e 's:.*/meta-\(.*\).json:\1:')
       echo \"$key\":
       cat $file
