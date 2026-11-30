@@ -57,8 +57,16 @@ function updateDownloadHub
   if test -f /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
     set community --source-meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Community/meta.json
   end
+  # the tool prefers gcloud whenever it is installed, but gcloud ignores
+  # ~/.boto: without an active gcloud account hide it, so gsutil is used
+  set -l python python3
+  set -l account (gcloud auth list --filter=status:ACTIVE --format="value(account)" 2>/dev/null)
+  if command -q gcloud
+    and test -z "$account"
+    set python python3 -c 'import runpy, shutil, sys; w = shutil.which; shutil.which = lambda c, *a, **k: None if c == "gcloud" else w(c, *a, **k); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")'
+  end
   echo "updating the download hub feed (FIPS image: $fips)"
-  python3 $tool release \
+  $python $tool release \
     --hub gs://$META/wpv0cu548xhrw6h5carxr7s0rt8an71388mvx05znw/download-hub-v2.json \
     --meta /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/snippets/Enterprise/meta.json $community \
     --pkg-dir /mnt/buildfiles/stage2/$ARANGODB_PACKAGES/packages/Enterprise/Linux \
