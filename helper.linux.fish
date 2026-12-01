@@ -22,13 +22,13 @@ else
 end
 
 
-set -gx UBUNTUBUILDIMAGE_40_NAME arangodb/ubuntubuildarangodb-devel
-set -gx UBUNTUBUILDIMAGE_40_TAG 25
-set -gx UBUNTUBUILDIMAGE_40 $UBUNTUBUILDIMAGE_40_NAME:$UBUNTUBUILDIMAGE_40_TAG-$UBUNTUBUILDIMAGE_TAG_ARCH
-
-set -gx UBUNTUBUILDIMAGE_312_NAME arangodb/ubuntubuildarangodb-devel
-set -gx UBUNTUBUILDIMAGE_312_TAG 25
-set -gx UBUNTUBUILDIMAGE_312 $UBUNTUBUILDIMAGE_312_NAME:$UBUNTUBUILDIMAGE_312_TAG-$UBUNTUBUILDIMAGE_TAG_ARCH
+# 3.12: the multi-arch build image of the CircleCI pipelines.
+# The checked-out source names the exact tag in
+# scripts/docker/build/linux/amd64-build-tag.txt (see findStaticBuildImage);
+# this is only the fallback.
+set -gx UBUNTUBUILDIMAGE_312_NAME public.ecr.aws/b0b8h2r4/arangodb/ubuntubuildarangodb-312
+set -gx UBUNTUBUILDIMAGE_312_TAG 24.04-b6c8a8886
+set -gx UBUNTUBUILDIMAGE_312 $UBUNTUBUILDIMAGE_312_NAME:$UBUNTUBUILDIMAGE_312_TAG
 
 set -gx UBUNTUPACKAGINGIMAGE arangodb/ubuntupackagearangodb-$ARCH:3
 set -gx UBUNTUPACKAGINGIMAGE2 arangodb/ubuntupackagearangodb-$ARCH:4
@@ -127,19 +127,46 @@ function findBuildImage
   findStaticBuildImage
 end
 
-function findStaticBuildImage
-  if test "$COMPILER_VERSION" = ""
-    eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR
+# 3.12: the build image the source itself names, so a release is built with
+# exactly the toolchain of the CircleCI pipelines of the same commit
+function buildImage312
+  set -l f $WORKDIR/work/ArangoDB/scripts/docker/build/linux/amd64-build-tag.txt
+  if test -f $f; and test -n (string trim (cat $f))
+    string trim (cat $f)
   else
-    switch $COMPILER_VERSION
-      case 13.2.0 clang16.0.6 clang19.1.7
-        eval echo \$UBUNTUBUILDIMAGE_$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR
-
-      case '*'
-        echo "unknown compiler version $version"
-        return 1
-    end
+    echo $UBUNTUBUILDIMAGE_312
   end
+end
+
+function ensureImage
+  # public ECR rate-limits anonymous pulls (several matrix builds at once from
+  # one address): pull a missing image up to 8 times with growing pauses
+  set -l image $argv[1]
+  set -l tries 8
+  test -n "$argv[2]"; and set tries $argv[2]
+  "$DOCKER" image inspect $image > /dev/null 2>&1; and return 0
+  for i in (seq 1 $tries)
+    "$DOCKER" pull -q $image >&2; and return 0
+    test $i -eq $tries; and break
+    set -l wait (math "30 * $i + "(random 0 30))
+    echo "pulling $image failed (attempt $i of $tries), retrying in $wait s" >&2
+    sleep $wait
+  end
+  echo "cannot pull $image" >&2
+  return 1
+end
+
+function findStaticBuildImage
+  # the source pins public.ecr.aws/<alias>/arangodb/<image>:<tag>; the same
+  # image is mirrored as arangodb/<image>:<tag> on Docker Hub, ECR is the fallback
+  set -l image (buildImage312)
+  set -l hub (string replace -r '^public\.ecr\.aws/[^/]+/' '' -- $image)
+  if test "$hub" != "$image"; and ensureImage $DOCKER_URL_PREFIX$hub 2
+    echo $hub
+    return 0
+  end
+  ensureImage $DOCKER_URL_PREFIX$image
+  echo $image
 end
 
 function findBuildScript
@@ -1290,7 +1317,8 @@ function buildDockerArgs
   set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$imagedistro.docker
 
   if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$imagedistro.docker
+    echo "no Docker image definition for $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR: $containerpath" >&2
+    return 1
   end
 
   set -l EDITION "Community"
@@ -1326,7 +1354,8 @@ function buildDockerAddFiles
   set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$imagedistro.docker
 
   if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$imagedistro.docker
+    echo "no Docker image definition for $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR: $containerpath" >&2
+    return 1
   end
 
   switch $imagedistro
@@ -1348,7 +1377,8 @@ function buildDockerImage
   set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$DOCKER_DISTRO.docker
 
   if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$DOCKER_DISTRO.docker
+    echo "no Docker image definition for $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR: $containerpath" >&2
+    return 1
   end
 
   pushd $WORKDIR/work
@@ -1430,7 +1460,8 @@ function buildDockerLocal
   set -l containerpath $WORKDIR/containers/arangodb$ARANGODB_VERSION_MAJOR$ARANGODB_VERSION_MINOR$DOCKER_DISTRO.docker
 
   if not test -d $containerpath
-    set containerpath $WORKDIR/containers/arangodbDevel$DOCKER_DISTRO.docker
+    echo "no Docker image definition for $ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR: $containerpath" >&2
+    return 1
   end
   and tar czf $containerpath/install.tar.gz *
   and buildDockerAddFiles $DOCKER_DISTRO
@@ -1487,53 +1518,7 @@ end
 ## build and packaging images
 ## #############################################################################
 
-function buildUbuntuBuildImageDevel
-  pushd $WORKDIR
-  and cd $WORKDIR/containers/buildUbuntuDevel.docker
-  and switch "$ARCH"
-        case "x86_64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 -f ./Dockerfile.x86-64 ."
-        case "aarch64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 -f ./Dockerfile.arm64 ."
-        case '*'
-          echo "fatal, unknown architecture $ARCH to build $UBUNTUBUILDIMAGE_312"
-          exit 1
-      end
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuBuildImageDevel
-  "$DOCKER" tag $UBUNTUBUILDIMAGE_312 $UBUNTUBUILDIMAGE_312_NAME:latest-$ARCH
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312_NAME:latest-$ARCH
-end
-
-function pullUbuntuBuildImageDevel ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 ; end
-
-function buildUbuntuBuildImage40
-  pushd $WORKDIR
-  and cd $WORKDIR/containers/buildUbuntuDevel.docker
-  and switch "$ARCH"
-        case "x86_64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 -f ./Dockerfile.x86-64 ."
-        case "aarch64"
-          eval "$DOCKER build --provenance=false --sbom=false $IMAGE_ARGS --pull -t $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 -f ./Dockerfile.arm64 ."
-        case '*'
-          echo "fatal, unknown architecture $ARCH to build $UBUNTUBUILDIMAGE_40"
-          exit 1
-      end
-  or begin ; popd ; return 1 ; end
-  popd
-end
-
-function pushUbuntuBuildImage40
-  "$DOCKER" tag $UBUNTUBUILDIMAGE_40 $UBUNTUBUILDIMAGE_40_NAME:latest-$ARCH
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40
-  and "$DOCKER" push $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40_NAME:latest-$ARCH
-end
-
-function pullUbuntuBuildImage40 ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_40 ; end
+function pullUbuntuBuildImage312 ; "$DOCKER" pull $DOCKER_URL_PREFIX$UBUNTUBUILDIMAGE_312 ; end
 
 function buildUbuntuPackagingImage
   pushd $WORKDIR
@@ -1627,10 +1612,6 @@ function pullLdapImage ; "$DOCKER" pull $DOCKER_URL_PREFIX$LDAPIMAGE ; end
 function remakeImages
   set -l s 0
 
-  buildUbuntuBuildImageDevel ; or set -l s 1
-  pushUbuntuBuildImageDevel ; or set -l s 1
-  buildUbuntuBuildImage40 ; or set -l s 1
-  pushUbuntuBuildImage40 ; or set -l s 1
   buildAlpineUtilsImage ; or set -l s 1
   pushAlpineUtilsImage ; or set -l s 1
   buildUbuntuPackagingImage ; or set -l s 1
@@ -1639,17 +1620,6 @@ function remakeImages
   pushCentosPackagingImage ; or set -l s 1
   buildCppcheckImage ; or set -l s 1
   buildLdapImage ; or set -l s 1
-
-  return $s
-end
-
-function remakeBuildImages
-  set -l s 0
-
-  buildUbuntuBuildImageDevel ; or set -l s 1
-  pushUbuntuBuildImageDevel ; or set -l s 1
-  buildUbuntuBuildImage40 ; or set -l s 1
-  pushUbuntuBuildImage40 ; or set -l s 1
 
   return $s
 end
@@ -1996,9 +1966,6 @@ function pushOskar
   and source helper.fish
   and git push
 
-  and buildUbuntuBuildImageDevel
-  and pushUbuntuBuildImageDevel
-
   and buildAlpineUtilsImage
   and pushAlpineUtilsImage
 
@@ -2029,8 +1996,7 @@ end
 
 function updateOskar
   updateOskarOnly
-  and pullUbuntuBuildImageDevel
-  and pullUbuntuBuildImage40
+  and pullUbuntuBuildImage312
   and pullAlpineUtilsImage
   and pullUbuntuPackagingImage
   and pullUbuntuPackagingImage2
