@@ -158,17 +158,54 @@ function ensureImage
   return 1
 end
 
+# digest of the build image the source pins in VERSIONS (BUILD_IMAGE_SHA256,
+# written by its infrastructure pipeline), empty for sources without it
+function pinnedBuildImageDigest
+  set -l f $WORKDIR/work/ArangoDB/VERSIONS
+  test -f $f; or return 0
+  sed -n 's/^BUILD_IMAGE_SHA256 "\([0-9a-f]\{64\}\)"$/sha256:\1/p' $f
+end
+
+# true if the local image <ref> is the pinned digest; a stale local copy of
+# the tag is pulled once more before giving up
+function hasImageDigest
+  set -l ref $argv[1]
+  set -l want $argv[2]
+  for i in 1 2
+    if "$DOCKER" image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' $ref 2> /dev/null | string match -q -- "*@$want"
+      return 0
+    end
+    test $i -eq 1; and "$DOCKER" pull -q $ref >&2; or break
+  end
+  return 1
+end
+
 function findStaticBuildImage
   # the source pins public.ecr.aws/<alias>/arangodb/<image>:<tag>; the same
-  # image is mirrored as arangodb/<image>:<tag> on Docker Hub, ECR is the fallback
+  # image is mirrored as arangodb/<image>:<tag> on Docker Hub, ECR is the fallback.
+  # With a digest in the source's VERSIONS only that exact image is accepted and
+  # used by digest, so a re-pushed tag cannot change the toolchain of a build.
   set -l image (buildImage40)
+  set -l want (pinnedBuildImageDigest)
   set -l hub (string replace -r '^public\.ecr\.aws/[^/]+/' '' -- $image)
-  if test "$hub" != "$image"; and ensureImage $DOCKER_URL_PREFIX$hub 2
-    echo $hub
-    return 0
+  set -l candidates $image
+  test "$hub" != "$image"; and set candidates $hub $image
+  for c in $candidates
+    set -l tries 8
+    test "$c" = "$hub"; and test "$hub" != "$image"; and set tries 2
+    ensureImage $DOCKER_URL_PREFIX$c $tries; or continue
+    if test -z "$want"
+      echo $c
+      return 0
+    end
+    if hasImageDigest $DOCKER_URL_PREFIX$c $want
+      echo (string replace -r ':[^:/]+$' '' -- $c)@$want
+      return 0
+    end
+    echo "$c is not $want (BUILD_IMAGE_SHA256 of the source's VERSIONS)" >&2
   end
-  ensureImage $DOCKER_URL_PREFIX$image
-  echo $image
+  echo "no usable build image for $image" >&2
+  return 1
 end
 
 function findBuildScript
