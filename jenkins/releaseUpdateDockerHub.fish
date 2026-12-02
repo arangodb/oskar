@@ -9,14 +9,13 @@ end
 # Images: arangodb/core, arangodb/client-tools and (if built) arangodb/core-fips.
 # stable:  arangodb/<repo>-preview:<tag> is copied to arangodb/<repo>:<tag>,
 #          :<major>.<minor> and (RELEASE_IS_HEAD) :<major> and :latest
-# preview: (alpha, beta, rc) arangodb/<repo>-preview:<tag> is moved to
-#          arangodb/<repo>:<tag>: copied, then the preview tags are removed;
-#          :<major>, :<major>.<minor>, :<major>.<minor>.<patch> and :latest
-#          are left alone
+# preview: (alpha, beta, rc) arangodb/<repo>-preview:<tag> is copied to
+#          arangodb/<repo>:<tag> only; the preview tags stay, and :<major>,
+#          :<major>.<minor>, :<major>.<minor>.<patch> and :latest are left alone
 if test "$RELEASE_TYPE" = "stable"
   echo "publishing a stable version, updating docker hub"
 else if test "$RELEASE_TYPE" = "preview"
-  echo "publishing a preview, moving its images from the -preview repositories"
+  echo "publishing a preview, copying its images from the -preview repositories"
 else
   echo "unknown RELEASE_TYPE '$RELEASE_TYPE'"
   exit 1
@@ -35,37 +34,16 @@ function downloadLatestRegctl
   or begin ; echo "Failed to download regctl $REGCTL_VER" ; exit 1 ; end
 end
 
-function movePreview
+function copyPreview
   set -l to $argv[1]
   set -l from $to-preview
   set -l tag $argv[2]
 
-  echo "Moving arangodb/$from:$tag to arangodb/$to:$tag"
+  echo "Copying arangodb/$from:$tag to arangodb/$to:$tag"
   eval "$REGCTL_PATH image copy arangodb/$from:$tag arangodb/$to:$tag"
   and if test "$GCR_REG" = "On"
         eval "$REGCTL_PATH image copy arangodb/$to:$tag $GCR_REG_PREFIX""arangodb/$to:$tag"
       end
-  or return 1
-
-  # the copies exist, now drop the preview tags
-  eval "$REGCTL_PATH tag delete arangodb/$from:$tag"
-  or begin ; echo "FAILED to remove arangodb/$from:$tag, remove it manually" ; return 1 ; end
-  if test "$GCR_REG" = "On"
-    eval "$REGCTL_PATH tag delete $GCR_REG_PREFIX""arangodb/$from:$tag"
-    or begin ; echo "FAILED to remove $GCR_REG_PREFIX""arangodb/$from:$tag, remove it manually" ; return 1 ; end
-  end
-
-  # and the per-architecture tags the release build pushed for the manifest
-  for archSuffix in -amd64 -arm64v8
-    for prefix in "" $GCR_REG_PREFIX
-      if test -n "$prefix"; and test "$GCR_REG" != "On"
-        continue
-      end
-      eval "$REGCTL_PATH tag delete $prefix""arangodb/$from:$tag$archSuffix"
-      or echo "warning: could not remove $prefix""arangodb/$from:$tag$archSuffix"
-    end
-  end
-  return 0
 end
 
 function updateDockerHub
@@ -74,7 +52,7 @@ function updateDockerHub
   set -l tag $argv[2]
 
   if test "$RELEASE_TYPE" = "preview"
-    movePreview $to $tag
+    copyPreview $to $tag
     return $status
   end
 
