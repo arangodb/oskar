@@ -1,7 +1,11 @@
-FROM ubuntu:24.04
-LABEL org.opencontainers.image.authors="hackers@arangodb.com"
-
+FROM ubuntu:24.04 AS base
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends curl jq pwgen numactl elfutils sysstat ca-certificates vim lsof && apt-get autoremove -y && apt-get clean
+
+# Flatten: no layer keeps the outdated packages of the base image
+FROM scratch
+COPY --from=base / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LABEL org.opencontainers.image.authors="hackers@arangodb.com"
 
 ENV GLIBCXX_FORCE_NEW=1
 
