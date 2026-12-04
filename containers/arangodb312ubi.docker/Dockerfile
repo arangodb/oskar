@@ -1,7 +1,20 @@
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
-LABEL org.opencontainers.image.authors="hackers@arangodb.com"
-
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest AS base
 RUN microdnf update -y && rm -rf /var/cache/yum
+RUN PACKAGES_REPO="https://mirror.stream.centos.org/9-stream/BaseOS/$(uname -p)/os/Packages" && \
+    NUMA_PACKAGES_VERSION="2.0.16-3.el9.$(uname -p)" && \
+    microdnf -y install gpg wget binutils elfutils && \
+    for i in numactl-libs numactl; do \
+      curl -L -O $PACKAGES_REPO/$i-$NUMA_PACKAGES_VERSION.rpm && \
+      rpm -i $i-$NUMA_PACKAGES_VERSION.rpm && \
+      rm -f $i-$NUMA_PACKAGES_VERSION.rpm; \
+    done && \
+    microdnf clean all
+
+# Flatten: no layer keeps the outdated packages of the base image
+FROM scratch
+COPY --from=base / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin container=oci
+LABEL org.opencontainers.image.authors="hackers@arangodb.com"
 
 # Metadata (required)
 ARG name
@@ -21,16 +34,6 @@ LABEL name="$name" \
       maintainer="$maintainer"
 
 ADD ./LICENSE /licenses/LICENSE
-
-RUN PACKAGES_REPO="https://mirror.stream.centos.org/9-stream/BaseOS/$(uname -p)/os/Packages" && \
-    NUMA_PACKAGES_VERSION="2.0.16-3.el9.$(uname -p)" && \
-    microdnf -y install gpg wget binutils elfutils && \
-    for i in numactl-libs numactl; do \
-      curl -L -O $PACKAGES_REPO/$i-$NUMA_PACKAGES_VERSION.rpm && \
-      rpm -i $i-$NUMA_PACKAGES_VERSION.rpm && \
-      rm -f $i-$NUMA_PACKAGES_VERSION.rpm; \
-    done && \
-    microdnf clean all
 
 ADD install.tar.gz /
 COPY setup.sh /setup.sh

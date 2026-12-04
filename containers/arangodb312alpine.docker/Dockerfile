@@ -1,8 +1,12 @@
-FROM alpine:3.24
-LABEL org.opencontainers.image.authors="hackers@arangodb.com"
-
+FROM alpine:3.24 AS base
 RUN apk update --no-cache && apk upgrade --no-cache
 RUN apk add --no-cache pwgen numactl numactl-tools elfutils
+
+# Flatten: no layer keeps the outdated packages of the base image
+FROM scratch
+COPY --from=base / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LABEL org.opencontainers.image.authors="hackers@arangodb.com"
 
 ADD install.tar.gz /
 COPY setup.sh /setup.sh

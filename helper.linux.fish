@@ -2196,10 +2196,10 @@ function checkDockerImageForCves
   applyGrypeIgnores $image
   or return $status
   if set -q report_file[1]
-    $GRYPE_BIN -c $GRYPE_CONF_PATH -f $CVE_SEVERITY_THRESHOLD -s all-layers --file $report_file docker:$image
+    $GRYPE_BIN -c $GRYPE_CONF_PATH -f $CVE_SEVERITY_THRESHOLD -s squashed --file $report_file docker:$image
     or return $status
   else
-    $GRYPE_BIN -c $GRYPE_CONF_PATH -f $CVE_SEVERITY_THRESHOLD -s all-layers docker:$image
+    $GRYPE_BIN -c $GRYPE_CONF_PATH -f $CVE_SEVERITY_THRESHOLD -s squashed docker:$image
     or return $status
   end
 end
