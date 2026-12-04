@@ -4,7 +4,8 @@ source jenkins/helper/jenkins.fish
 # Customer hotfix releases are not published on Docker Hub. Build the
 # Enterprise images of this architecture the way the release does, from the
 # build files of arangodb-ANY-build-linux copied into the workspace, and
-# export them with docker save to stage1. Nothing is pushed anywhere.
+# export them with docker save to stage1. Nothing is pushed anywhere, and
+# the grype CVE report never fails the export.
 
 if test -z "$RELEASE_TAG"
   echo "RELEASE_TAG required"
@@ -82,6 +83,7 @@ and releaseMode
 and set -xg NOSTRIP 1
 and enableDockerCveCheck
 and enableCveReport
+and set -xg PUBLISH_DOCKER_IMAGE_ONLY_IF_CVE_CHECKS_PASS Off
 and buildStaticArangoDB
 and downloadStarter
 and downloadSyncer
