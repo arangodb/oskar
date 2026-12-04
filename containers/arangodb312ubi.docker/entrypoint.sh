@@ -65,7 +65,7 @@ if [ "$1" = 'arangod' ]; then
         fi
 
         if [ ! -z "$ARANGO_RANDOM_ROOT_PASSWORD" ]; then
-            ARANGO_ROOT_PASSWORD=$(pwgen -s -1 16)
+            ARANGO_ROOT_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16)
             echo "==========================================="
             echo "GENERATED ROOT PASSWORD: $ARANGO_ROOT_PASSWORD"
             echo "==========================================="
