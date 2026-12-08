@@ -1050,6 +1050,15 @@ function buildDocker40
   and runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/prepareDocker40.fish
   or return 1
 
+  # Sources pinning the base image and its packages (VERSIONS
+  # PRODUCT_BASE_SHA256) need them as build-args; older ones have none.
+  set -l base ""
+  set -l src $WORKDIR/work/ArangoDB
+  if grep -q '^PRODUCT_BASE_SHA256 ' $src/VERSIONS
+    set base (bash $src/scripts/ci/image-pins.sh base-args product)
+    or return 1
+  end
+
   set -l built
   for image in (dockerImages40)
     set -l context $WORKDIR/work/docker40/$image
@@ -1065,7 +1074,7 @@ function buildDocker40
     set -l name arangodb/$image-preview:$tag$archSuffix
 
     pushd $context
-    and eval "$DOCKER build --provenance=false --sbom=false --build-arg arch=$platformArch $extra --pull --no-cache -f $dockerfile -t $DOCKER_URL_PREFIX$name ."
+    and eval "$DOCKER build --provenance=false --sbom=false --build-arg arch=$platformArch $extra $base --pull --no-cache -f $dockerfile -t $DOCKER_URL_PREFIX$name ."
     or begin ; popd ; return 1 ; end
     popd
 
