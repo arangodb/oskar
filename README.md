@@ -2,10 +2,9 @@
 
 This is a set of scripts and a container image to conveniently run
 tests for ArangoDB on linux. It only needs the `fish` shell, `git` and 
-`Docker` installed on the system. For MacOSX it is possible to use
-the build and test commands without `Docker`.
+`Docker` installed on the system.
 
-## Initial setup (Linux and MacOSX)
+## Initial setup
 
 Place a pair of SSH keys in `~/.ssh/`
 - private key: `id_rsa`
@@ -41,25 +40,6 @@ In case you want to build a specific version, for example 3.12.2 use
     source helper.fish
     checkoutEnterprise             (or checkoutArangoDB if you do not have access)
 
-
-### OpenSSL dependency build (macOS)
-
-Oskar can build the OpenSSL version required for further building of ArangoDB
-(based on particular branch requirement).
-
-In order to use it `oskarOpenSSL` function has to be called prior to do
-*Building ArangoDB*.
-
-Otherwise `ownOpenSSL` is executed (by default) during oskar initialization.
-
-In case of non-oskar OpenSSL preferred usage there is a need to set
-OPENSSL_ROOT_DIR globally (in oskar session or through *Environment* capability).
-It should be set to the installed (or manually built) OpenSSL binaries and
-libraries.
-
-There is no need to set OPENSSL_ROOT_DIR globally if a Homebrew package was
-installed and it's version matches ArangoDB particular branch requirement. This
-is automatically done by oskar in case of `ownOpenSSL` usage.
 
 ### Configurations and Secrets
 
@@ -139,7 +119,7 @@ between the community and enterprise editions using `community` and
 `enterprise`.
 
 Use `parallelism <number>` to specify which argument to `-j` should be
-used in the `make` stage, the default is 64 on Linux and 8 on MacOSX.
+used in the `make` stage, the default is 64 on Linux.
 Under Windows this setting is ignored.
 
 At runtime, you can choose the storage engine (use the `mmfiles` or
@@ -216,8 +196,7 @@ After that, essentially all resources used by oskar are freed again.
 
     buildStaticArangoDB
 
-build static versions of executables. MacOSX does not support this
-and will build dynamic executables instead.
+build static versions of executables.
 
     buildArangoDB
 
@@ -364,11 +343,5 @@ Under Linux:
 - server and client
 - community and enterprise
 - html snippets for debian, rpm, generic linux
-
-Under macOS:
-
-- DMG and tar.gz
-- community and enterprise
-- html snippets for macOS
 
 ## Internals

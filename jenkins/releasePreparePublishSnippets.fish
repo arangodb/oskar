@@ -84,7 +84,6 @@ and if test "$ARANGODB_VERSION_MAJOR" -eq 3
       end
     end
 and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 11
-      copySnippet "$SP_SNIPPETS_CO" "download-arangodb3-macosx*.html" 's/arangodb3-macosx/macosx/'
       copySnippet "$SP_SNIPPETS_CO" "download-windows*-community.html" 's/windows.*-community/windows/'
     end
 and copySnippet "$SP_SNIPPETS_CO" "download-source.html"
@@ -104,8 +103,7 @@ and copySnippet "$SP_SNIPPETS_EN" "download-arangodb3e-rpm*.html" 's/arangodb3e-
 and copySnippet "$SP_SNIPPETS_EN" "download-arangodb3e-suse*.html" 's/arangodb3e-suse/sle/'
 and copySnippet "$SP_SNIPPETS_EN" "download-arangodb3e-linux*.html" 's/arangodb3e-linux/linux-general/'
 and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 11
-      copySnippet "$SP_SNIPPETS_EN" "download-arangodb3e-macosx*.html" 's/arangodb3e-macosx/macosx/'
-      and copySnippet "$SP_SNIPPETS_EN" "download-windows*-enterprise.html" 's/windows.*-enterprise/windows/'
+      copySnippet "$SP_SNIPPETS_EN" "download-windows*-enterprise.html" 's/windows.*-enterprise/windows/'
     end
 and copySnippet "$SP_SNIPPETS_EN" "download-docker-enterprise.html" 's/docker-enterprise/docker/'
 and copySnippet "$SP_SNIPPETS_EN" "download-k8s-enterprise.html" 's/k8s-enterprise/k8s/'

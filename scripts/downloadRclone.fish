@@ -12,7 +12,7 @@ end
 function verifyPinnedSha256
   # Verify a downloaded binary against the SHA256 pinned in VERSIONS.
   # Pins exist for the linux assets only (3.12.11+ / 4.0); without a pin
-  # (older branches, darwin) the download stays unverified as before.
+  # (older branches) the download stays unverified as before.
   set -l path $argv[1]
   set -l key $argv[2]
   if test "$PLATFORM" != linux
