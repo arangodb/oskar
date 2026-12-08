@@ -649,15 +649,21 @@ end
 
 function setNightlyVersion
   checkoutIfNeeded
-  set -l suffix ""
-  test $PLATFORM = "darwin"; and set suffix ".bak"
-  sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_TYPE .*/set(ARANGODB_VERSION_RELEASE_TYPE \"nightly\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
-  sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_NUMBER .*/set(ARANGODB_VERSION_RELEASE_NUMBER \""(date +%Y%m%d)"\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+  if hasLiteralArangoDBVersion
+    set -l suffix ""
+    test $PLATFORM = "darwin"; and set suffix ".bak"
+    sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_TYPE .*/set(ARANGODB_VERSION_RELEASE_TYPE \"nightly\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+    sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_NUMBER .*/set(ARANGODB_VERSION_RELEASE_NUMBER \""(date +%Y%m%d)"\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+  else
+    # 4.0 and later: the version comes from ARANGO-VERSION and the build date
+    # (BUILD_REPO_INFO=nightly), the checkout stays untouched
+    nightlyBuildRepoInfo
+  end
   findArangoDBVersion
   and set -l ARANGODB_FULL_VERSION "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
   and if test -n "$ARANGODB_VERSION_RELEASE_TYPE"; set ARANGODB_FULL_VERSION "$ARANGODB_FULL_VERSION-$ARANGODB_VERSION_RELEASE_TYPE"; end
   and if test -n "$ARANGODB_VERSION_RELEASE_NUMBER"; set ARANGODB_FULL_VERSION "$ARANGODB_FULL_VERSION.$ARANGODB_VERSION_RELEASE_NUMBER"; end
-  and echo "$ARANGODB_FULL_VERSION" > $WORKDIR/work/ArangoDB/ARANGO-VERSION
+  and if hasLiteralArangoDBVersion; echo "$ARANGODB_FULL_VERSION" > $WORKDIR/work/ArangoDB/ARANGO-VERSION; end
   and test (find $WORKDIR/work -name 'sourceInfo.*' | wc -l) -gt 0
   and setupSourceInfo "VERSION" "$ARANGODB_FULL_VERSION"
   and nightlyBuildRepoInfo
@@ -1595,6 +1601,54 @@ end
 ## calculate versions
 ## #############################################################################
 
+# 3.12 and older set the version in CMakeLists.txt. From 4.0 on, ARANGO-VERSION
+# is the only place it is written and CMakeLists.txt reads it from there.
+function hasLiteralArangoDBVersion
+  grep -qE 'set\(ARANGODB_VERSION_MAJOR[[:space:]]+"[0-9]+"\)' $WORKDIR/work/ArangoDB/CMakeLists.txt
+end
+
+# Splits ARANGO-VERSION like CMakeLists.txt does:
+#   X.Y.Z, X.Y.Z.N (hot fix N, kept as release type), X.Y.Z-devel,
+#   X.Y.Z-nightly[.DATE], X.Y.Z-TYPE.N (TYPE is alpha, beta or rc)
+function readArangoVersionFile
+  set -l file "$WORKDIR/work/ArangoDB/ARANGO-VERSION"
+  set -l v (head -n 1 $file | string trim)
+  if not string match -qr '^[0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*|-devel|-nightly|-(alpha|beta|rc|nightly)\.[0-9]+)?$' -- "$v"
+    echo "ERROR: unsupported version '$v' in $file"
+    return 1
+  end
+  set -l plain (string match -r '^[0-9]+\.[0-9]+\.[0-9]+' -- $v)
+  set -l parts (string split . -- $plain)
+  set -l suffix (string sub -s (math (string length -- $plain) + 1) -- $v)
+  set -xg ARANGODB_VERSION_MAJOR $parts[1]
+  set -xg ARANGODB_VERSION_MINOR $parts[2]
+  set -xg ARANGODB_VERSION_PATCH $parts[3]
+  set -g ARANGODB_VERSION_RELEASE_TYPE ""
+  set -g ARANGODB_VERSION_RELEASE_NUMBER ""
+  switch "$suffix"
+    case '.*'
+      set -g ARANGODB_VERSION_RELEASE_TYPE (string sub -s 2 -- $suffix)
+    case '-*'
+      set -l tn (string split -m 1 . -- (string sub -s 2 -- $suffix))
+      set -g ARANGODB_VERSION_RELEASE_TYPE $tn[1]
+      if test (count $tn) -gt 1
+        set -g ARANGODB_VERSION_RELEASE_NUMBER $tn[2]
+      end
+  end
+  # Nightly builds derive their version from the build date, as CMake does.
+  # The date is pinned at the first call unless the job sets it.
+  if test "$BUILD_REPO_INFO" = "nightly"
+    test -n "$ARANGODB_BUILD_DATE"; or set -gx ARANGODB_BUILD_DATE (date -u "+%Y-%m-%d %H:%M:%S")
+    set -l d (string match -r '^([0-9]{4})-([0-9]{2})-([0-9]{2}) [0-9]{2}:[0-9]{2}:[0-9]{2}$' -- "$ARANGODB_BUILD_DATE")
+    if test (count $d) -ne 4
+      echo "ERROR: BUILD_REPO_INFO=nightly needs ARANGODB_BUILD_DATE as \"YYYY-MM-DD HH:MM:SS\", got '$ARANGODB_BUILD_DATE'"
+      return 1
+    end
+    set -g ARANGODB_VERSION_RELEASE_TYPE nightly
+    set -g ARANGODB_VERSION_RELEASE_NUMBER "$d[2]$d[3]$d[4]"
+  end
+end
+
 function findArangoDBVersion
   set -l CMAKELIST "$WORKDIR/work/ArangoDB/CMakeLists.txt"
   set -l AV "set(ARANGODB_VERSION"
@@ -1602,8 +1656,15 @@ function findArangoDBVersion
 
   set -l SEDFIX 's/.*"\([0-9a-zA-Z]*\)".*$/\1/'
 
-  set -xg ARANGODB_VERSION_MAJOR (grep "$AV""_MAJOR" $CMAKELIST | sed -e $SEDFIX)
-  set -xg ARANGODB_VERSION_MINOR (grep "$AV""_MINOR" $CMAKELIST | sed -e $SEDFIX)
+  set -l FROM_VERSION_FILE 0
+  if hasLiteralArangoDBVersion
+    set -xg ARANGODB_VERSION_MAJOR (grep "$AV""_MAJOR" $CMAKELIST | sed -e $SEDFIX)
+    set -xg ARANGODB_VERSION_MINOR (grep "$AV""_MINOR" $CMAKELIST | sed -e $SEDFIX)
+  else
+    readArangoVersionFile
+    or return 1
+    set FROM_VERSION_FILE 1
+  end
 
   set -xg ARANGODB_SNIPPETS "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
   set -xg ARANGODB_PACKAGES "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
@@ -1638,9 +1699,11 @@ function findArangoDBVersion
 
   # new version scheme (from 3.4.x)  
   else
-    set -xg ARANGODB_VERSION_PATCH (grep "$AV""_PATCH" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
-    set -g  ARANGODB_VERSION_RELEASE_TYPE (grep "$AV""_RELEASE_TYPE" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
-    set -g  ARANGODB_VERSION_RELEASE_NUMBER (grep "$AV""_RELEASE_NUMBER" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+    if test $FROM_VERSION_FILE -eq 0
+      set -xg ARANGODB_VERSION_PATCH (grep "$AV""_PATCH" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+      set -g  ARANGODB_VERSION_RELEASE_TYPE (grep "$AV""_RELEASE_TYPE" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+      set -g  ARANGODB_VERSION_RELEASE_NUMBER (grep "$AV""_RELEASE_NUMBER" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+    end
 
     # stable release
     if test "$ARANGODB_VERSION_RELEASE_TYPE" = ""
