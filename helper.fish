@@ -101,9 +101,7 @@ end
 function setupSourceInfo
   set -l field $argv[1]
   set -l value $argv[2]
-  set -l suffix ""
-  test $PLATFORM = "darwin"; and set suffix ".bak"
-  sed -i$suffix -E 's/^'"$field"':.*$/'"$field"': '"$value"'/g' $WORKDIR/work/sourceInfo.log
+  sed -i -E 's/^'"$field"':.*$/'"$field"': '"$value"'/g' $WORKDIR/work/sourceInfo.log
 
   convertSItoJSON
 end
@@ -649,15 +647,19 @@ end
 
 function setNightlyVersion
   checkoutIfNeeded
-  set -l suffix ""
-  test $PLATFORM = "darwin"; and set suffix ".bak"
-  sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_TYPE .*/set(ARANGODB_VERSION_RELEASE_TYPE \"nightly\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
-  sed -i$suffix -E "s/set\(ARANGODB_VERSION_RELEASE_NUMBER .*/set(ARANGODB_VERSION_RELEASE_NUMBER \""(date +%Y%m%d)"\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+  if hasLiteralArangoDBVersion
+    sed -i -E "s/set\(ARANGODB_VERSION_RELEASE_TYPE .*/set(ARANGODB_VERSION_RELEASE_TYPE \"nightly\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+    sed -i -E "s/set\(ARANGODB_VERSION_RELEASE_NUMBER .*/set(ARANGODB_VERSION_RELEASE_NUMBER \""(date +%Y%m%d)"\")/" $WORKDIR/work/ArangoDB/CMakeLists.txt
+  else
+    # 4.0 and later: the version comes from ARANGO-VERSION and the build date
+    # (BUILD_REPO_INFO=nightly), the checkout stays untouched
+    nightlyBuildRepoInfo
+  end
   findArangoDBVersion
   and set -l ARANGODB_FULL_VERSION "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
   and if test -n "$ARANGODB_VERSION_RELEASE_TYPE"; set ARANGODB_FULL_VERSION "$ARANGODB_FULL_VERSION-$ARANGODB_VERSION_RELEASE_TYPE"; end
   and if test -n "$ARANGODB_VERSION_RELEASE_NUMBER"; set ARANGODB_FULL_VERSION "$ARANGODB_FULL_VERSION.$ARANGODB_VERSION_RELEASE_NUMBER"; end
-  and echo "$ARANGODB_FULL_VERSION" > $WORKDIR/work/ArangoDB/ARANGO-VERSION
+  and if hasLiteralArangoDBVersion; echo "$ARANGODB_FULL_VERSION" > $WORKDIR/work/ArangoDB/ARANGO-VERSION; end
   and test (find $WORKDIR/work -name 'sourceInfo.*' | wc -l) -gt 0
   and setupSourceInfo "VERSION" "$ARANGODB_FULL_VERSION"
   and nightlyBuildRepoInfo
@@ -810,7 +812,7 @@ function prepareInstall
   pushd $path
   and if test $PACKAGE_STRIP = All
     strip usr/bin/{arangodump,arangoexport,arangoimport,arangorestore,arangosh,arangovpack}
-    if test "$ARANGODB_VERSION_MAJOR" -eq 3; and begin test "$PLATFORM" = "darwin"; or test "$PLATFORM" = "linux"; end
+    if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$PLATFORM" = "linux"
       strip usr/bin/arangobench
       if test "$ARANGODB_VERSION_MINOR" -le 10
         strip usr/sbin/arangod
@@ -829,8 +831,8 @@ function prepareInstall
       strip usr/bin/arangobackup
     end
   end
-  # Assert the strip-policy outcome (linux only: file(1) wording differs
-  # on darwin) so a wrong split fails the build here, not RTA later.
+  # Assert the strip-policy outcome (linux only) so a wrong split fails the
+  # build here, not RTA later.
   and if test "$PLATFORM" = linux; and command -q file
     if test "$PACKAGE_STRIP" != None
       if file -b usr/bin/arangosh | string match -q '*not stripped*'
@@ -892,9 +894,6 @@ function buildTarGzPackageHelper
     end
   end
 
-  set -l suffix ""
-  test $PLATFORM = "darwin"; and set suffix ".bak"
-
   pushd $WORKDIR/work
   and rm -rf targz
   and mkdir targz
@@ -905,8 +904,7 @@ function buildTarGzPackageHelper
   and cp -a $WORKDIR/binForTarGz bin
   and find bin "(" -name "*.bak" -o -name "*~" ")" -delete
   and cp bin/README.$os.server ./README
-  and sed -i$suffix -E "s/@ARANGODB_PACKAGE_NAME@/$name-$os-$v$arch/g" README
-  and rm -rf ./README.bak
+  and sed -i -E "s/@ARANGODB_PACKAGE_NAME@/$name-$os-$v$arch/g" README
   and prepareInstall $WORKDIR/work/targz
   and rm -rf "$WORKDIR/work/$name-$v$arch"
   and cp -a $WORKDIR/work/targz "$WORKDIR/work/$name-$v$arch"
@@ -914,7 +912,7 @@ function buildTarGzPackageHelper
   or begin ; popd ; return 1 ; end
 
 
-  if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 10; and test "$PLATFORM" = "darwin"; or test "$PLATFORM" = "linux"
+  if test "$PLATFORM" = "linux"
     rm -rf "$name-$os-$v$arch"
     and cp -a "$name-$v$arch" "$name-$os-$v$arch"
     and tar czvf "$WORKDIR/work/$name-$os-$v$arch.tar.gz" --exclude "usr/local" --exclude "etc" --exclude "bin/README*" --exclude "var" "$name-$os-$v$arch"
@@ -928,8 +926,7 @@ function buildTarGzPackageHelper
     rm -rf "$name-client-$os-$v$arch"
     and cp -a "$name-$v$arch" "$name-client-$os-$v$arch"
     and cp "$name-client-$os-$v$arch/bin/README.$os.client" "$name-client-$os-$v$arch/README"
-    and sed -i$suffix -E "s/@ARANGODB_PACKAGE_NAME@/$name-client-$os-$v$arch/g" "$name-client-$os-$v$arch/README"
-    and rm -rf "$name-client-$os-$v$arch/README.bak"
+    and sed -i -E "s/@ARANGODB_PACKAGE_NAME@/$name-client-$os-$v$arch/g" "$name-client-$os-$v$arch/README"
     and tar czvf "$WORKDIR/work/$name-client-$os-$v$arch.tar.gz" \
       --exclude "usr/local" \
       --exclude "bin/README*" \
@@ -1013,16 +1010,12 @@ function makeSnippets
               and buildRPMSnippet $IN $OUT "x86_64" "x86_64"
               and buildTarGzSnippet $IN $OUT "x86_64"
               and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -lt 12
-                    buildBundleSnippet $IN $OUT "x86_64"
                     buildWindowsSnippet $IN $OUT "win64"
                   end
             case "ARM"
               buildDebianSnippet $IN $OUT "arm64" "arm64"
               and buildRPMSnippet $IN $OUT "aarch64" "arm64"
               and buildTarGzSnippet $IN $OUT "arm64"
-              and if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -lt 12
-                    buildBundleSnippet $IN $OUT "arm64"
-                  end
           end
         end
   end
@@ -1596,118 +1589,6 @@ function buildTarGzSnippet
 end
 
 ## #############################################################################
-## bundle snippets
-## #############################################################################
-
-function buildBundleSnippet
-  set snippetArch "-$argv[3]"
-  set -l arch "$argv[3]"
-  set packageArch $argv[3]
-  set tarGzSuffix "_$argv[3]"
-
-  if test "$USE_ARM" = "Off"
-    set snippetArch ""
-    set tarGzSuffix ""
-  end
-
-  if test "$ENTERPRISEEDITION" = "On"
-    set ARANGODB_EDITION "Enterprise"
-    set ARANGODB_PKG_NAME "arangodb3e"
-    set META_EDITION "enterprise"
-
-    if test -z "$ENTERPRISE_DOWNLOAD_KEY"
-      set DOWNLOAD_LINK "/enterprise-download"
-    else
-      set DOWNLOAD_LINK "/$ENTERPRISE_DOWNLOAD_KEY"
-    end
-  else
-    set ARANGODB_EDITION "Community"
-    set ARANGODB_PKG_NAME "arangodb3"
-    set META_EDITION "community"
-    set DOWNLOAD_LINK ""
-  end
-
-  set -l IN $argv[1]/$ARANGODB_PACKAGES/packages/$ARANGODB_EDITION/MacOSX/
-  set -l OUT $argv[2]/release/snippets
-
-  set -l BUNDLE_NAME_SERVER ""
-  set -l BUNDLE_SIZE_SERVER ""
-  set -l BUNDLE_SHA256_SERVER ""
-  set -l TARGZ_NAME_SERVER ""
-  set -l TARGZ_SIZE_SERVER ""
-  set -l TARGZ_SHA256_SERVER ""
-
-  if test "$ARANGODB_VERSION_MAJOR" -eq 3; and test "$ARANGODB_VERSION_MINOR" -le 10
-    set BUNDLE_NAME_SERVER "$ARANGODB_PKG_NAME-$ARANGODB_DARWIN_UPSTREAM.$packageArch.dmg"
-    if test ! -f "$IN/$BUNDLE_NAME_SERVER"; echo "DMG package '$BUNDLE_NAME_SERVER' is missing"; return 1; end
-
-    set BUNDLE_SIZE_SERVER (expr (wc -c < $IN/$BUNDLE_NAME_SERVER | tr -d " ") / 1024 / 1024)
-    set BUNDLE_SHA256_SERVER (shasum -a 256 -b < $IN/$BUNDLE_NAME_SERVER | awk '{print $1}')
-
-    set TARGZ_NAME_SERVER "$ARANGODB_PKG_NAME-macos-$ARANGODB_VERSION$tarGzSuffix.tar.gz"
-
-    if test ! -f "$IN/$TARGZ_NAME_SERVER"; echo "TAR.GZ '$TARGZ_NAME_SERVER' is missing"; return 1; end
-
-    set TARGZ_SIZE_SERVER (expr (wc -c < $IN/$TARGZ_NAME_SERVER | tr -d " ") / 1024 / 1024)
-    set TARGZ_SHA256_SERVER (shasum -a 256 -b < $IN/$TARGZ_NAME_SERVER | awk '{print $1}')
-  end
-
-  set -l TARGZ_NAME_CLIENT "$ARANGODB_PKG_NAME-client-macos-$ARANGODB_TGZ_UPSTREAM$tarGzSuffix.tar.gz"
-  set -l TARGZ_SIZE_CLIENT ""
-  set -l TARGZ_SHA256_CLIENT ""
-
-  if test -f "$IN/$TARGZ_NAME_CLIENT"
-    set TARGZ_SIZE_CLIENT (expr (wc -c < $IN/$TARGZ_NAME_CLIENT) / 1024 / 1024)
-    set TARGZ_SHA256_CLIENT (shasum -a 256 -b < $IN/$TARGZ_NAME_CLIENT | awk '{print $1}')
-  end
-
-  set -l n "$OUT/download-$ARANGODB_PKG_NAME-macosx$snippetArch.html"
-  set -l m "$OUT/meta-bundle-$META_EDITION-$arch.json"
-
-  sed -e "s|@BUNDLE_NAME_SERVER@|$BUNDLE_NAME_SERVER|g" \
-      -e "s|@BUNDLE_SIZE_SERVER@|$BUNDLE_SIZE_SERVER|g" \
-      -e "s|@BUNDLE_SHA256_SERVER@|$BUNDLE_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-      -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-      -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-      -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-      -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-      -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-      -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-      -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-      -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-      -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-      -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-      -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-      -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-      -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-      < $WORKDIR/snippets/$ARANGODB_SNIPPETS/macosx$snippetArch.html.in > $n
-
-  and if test -f $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-bundle.json.in
-      sed -e "s|@BUNDLE_NAME_SERVER@|$BUNDLE_NAME_SERVER|g" \
-          -e "s|@BUNDLE_SIZE_SERVER@|$BUNDLE_SIZE_SERVER|g" \
-          -e "s|@BUNDLE_SHA256_SERVER@|$BUNDLE_SHA256_SERVER|g" \
-          -e "s|@TARGZ_NAME_SERVER@|$TARGZ_NAME_SERVER|g" \
-          -e "s|@TARGZ_SIZE_SERVER@|$TARGZ_SIZE_SERVER|g" \
-          -e "s|@TARGZ_SHA256_SERVER@|$TARGZ_SHA256_SERVER|g" \
-          -e "s|@TARGZ_NAME_CLIENT@|$TARGZ_NAME_CLIENT|g" \
-          -e "s|@TARGZ_SIZE_CLIENT@|$TARGZ_SIZE_CLIENT|g" \
-          -e "s|@TARGZ_SHA256_CLIENT@|$TARGZ_SHA256_CLIENT|g" \
-          -e "s|@DOWNLOAD_LINK@|$DOWNLOAD_LINK|g" \
-          -e "s|@ARANGODB_EDITION@|$ARANGODB_EDITION|g" \
-          -e "s|@ARANGODB_PACKAGES@|$ARANGODB_PACKAGES|g" \
-          -e "s|@ARANGODB_PKG_NAME@|$ARANGODB_PKG_NAME|g" \
-          -e "s|@ARANGODB_REPO@|$ARANGODB_REPO|g" \
-          -e "s|@ARANGODB_VERSION@|$ARANGODB_VERSION|g" \
-          -e "s|@ARANGODB_VERSION_RELEASE_NUMBER@|$ARANGODB_VERSION_RELEASE_NUMBER|g" \
-          -e "s|@ARANGODB_DOWNLOAD_WARNING@|$ARANGODB_DOWNLOAD_WARNING|g" \
-          < $WORKDIR/snippets/$ARANGODB_SNIPPETS/meta-bundle.json.in > $m
-  end
-
-  and echo "MacOSX Bundle Snippet: $n"
-end
-
-## #############################################################################
 ## windows snippets
 ## #############################################################################
 
@@ -2080,6 +1961,54 @@ end
 ## calculate versions
 ## #############################################################################
 
+# 3.12 and older set the version in CMakeLists.txt. From 4.0 on, ARANGO-VERSION
+# is the only place it is written and CMakeLists.txt reads it from there.
+function hasLiteralArangoDBVersion
+  grep -qE 'set\(ARANGODB_VERSION_MAJOR[[:space:]]+"[0-9]+"\)' $WORKDIR/work/ArangoDB/CMakeLists.txt
+end
+
+# Splits ARANGO-VERSION like CMakeLists.txt does:
+#   X.Y.Z, X.Y.Z.N (hot fix N, kept as release type), X.Y.Z-devel,
+#   X.Y.Z-nightly[.DATE], X.Y.Z-TYPE.N (TYPE is alpha, beta or rc)
+function readArangoVersionFile
+  set -l file "$WORKDIR/work/ArangoDB/ARANGO-VERSION"
+  set -l v (head -n 1 $file | string trim)
+  if not string match -qr '^[0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*|-devel|-nightly|-(alpha|beta|rc|nightly)\.[0-9]+)?$' -- "$v"
+    echo "ERROR: unsupported version '$v' in $file"
+    return 1
+  end
+  set -l plain (string match -r '^[0-9]+\.[0-9]+\.[0-9]+' -- $v)
+  set -l parts (string split . -- $plain)
+  set -l suffix (string sub -s (math (string length -- $plain) + 1) -- $v)
+  set -xg ARANGODB_VERSION_MAJOR $parts[1]
+  set -xg ARANGODB_VERSION_MINOR $parts[2]
+  set -xg ARANGODB_VERSION_PATCH $parts[3]
+  set -g ARANGODB_VERSION_RELEASE_TYPE ""
+  set -g ARANGODB_VERSION_RELEASE_NUMBER ""
+  switch "$suffix"
+    case '.*'
+      set -g ARANGODB_VERSION_RELEASE_TYPE (string sub -s 2 -- $suffix)
+    case '-*'
+      set -l tn (string split -m 1 . -- (string sub -s 2 -- $suffix))
+      set -g ARANGODB_VERSION_RELEASE_TYPE $tn[1]
+      if test (count $tn) -gt 1
+        set -g ARANGODB_VERSION_RELEASE_NUMBER $tn[2]
+      end
+  end
+  # Nightly builds derive their version from the build date, as CMake does.
+  # The date is pinned at the first call unless the job sets it.
+  if test "$BUILD_REPO_INFO" = "nightly"
+    test -n "$ARANGODB_BUILD_DATE"; or set -gx ARANGODB_BUILD_DATE (date -u "+%Y-%m-%d %H:%M:%S")
+    set -l d (string match -r '^([0-9]{4})-([0-9]{2})-([0-9]{2}) [0-9]{2}:[0-9]{2}:[0-9]{2}$' -- "$ARANGODB_BUILD_DATE")
+    if test (count $d) -ne 4
+      echo "ERROR: BUILD_REPO_INFO=nightly needs ARANGODB_BUILD_DATE as \"YYYY-MM-DD HH:MM:SS\", got '$ARANGODB_BUILD_DATE'"
+      return 1
+    end
+    set -g ARANGODB_VERSION_RELEASE_TYPE nightly
+    set -g ARANGODB_VERSION_RELEASE_NUMBER "$d[2]$d[3]$d[4]"
+  end
+end
+
 function findArangoDBVersion
   set -l CMAKELIST "$WORKDIR/work/ArangoDB/CMakeLists.txt"
   set -l AV "set(ARANGODB_VERSION"
@@ -2087,8 +2016,15 @@ function findArangoDBVersion
 
   set -l SEDFIX 's/.*"\([0-9a-zA-Z]*\)".*$/\1/'
 
-  set -xg ARANGODB_VERSION_MAJOR (grep "$AV""_MAJOR" $CMAKELIST | sed -e $SEDFIX)
-  set -xg ARANGODB_VERSION_MINOR (grep "$AV""_MINOR" $CMAKELIST | sed -e $SEDFIX)
+  set -l FROM_VERSION_FILE 0
+  if hasLiteralArangoDBVersion
+    set -xg ARANGODB_VERSION_MAJOR (grep "$AV""_MAJOR" $CMAKELIST | sed -e $SEDFIX)
+    set -xg ARANGODB_VERSION_MINOR (grep "$AV""_MINOR" $CMAKELIST | sed -e $SEDFIX)
+  else
+    readArangoVersionFile
+    or return 1
+    set FROM_VERSION_FILE 1
+  end
 
   set -xg ARANGODB_SNIPPETS "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
   set -xg ARANGODB_PACKAGES "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"
@@ -2112,9 +2048,6 @@ function findArangoDBVersion
     set -xg ARANGODB_RPM_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$avp"
     set -xg ARANGODB_RPM_REVISION "$ARANGODB_PACKAGE_REVISION"
 
-    set -xg ARANGODB_DARWIN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
-    set -xg ARANGODB_DARWIN_REVISION "$ARANGODB_PACKAGE_REVISION"
-
     set -xg ARANGODB_TGZ_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
 
     set -xg ARANGODB_REPO "arangodb""$ARANGODB_VERSION_MAJOR""$ARANGODB_VERSION_MINOR"
@@ -2123,16 +2056,15 @@ function findArangoDBVersion
 
   # new version scheme (from 3.4.x)  
   else
-    set -xg ARANGODB_VERSION_PATCH (grep "$AV""_PATCH" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
-    set -g  ARANGODB_VERSION_RELEASE_TYPE (grep "$AV""_RELEASE_TYPE" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
-    set -g  ARANGODB_VERSION_RELEASE_NUMBER (grep "$AV""_RELEASE_NUMBER" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+    if test $FROM_VERSION_FILE -eq 0
+      set -xg ARANGODB_VERSION_PATCH (grep "$AV""_PATCH" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+      set -g  ARANGODB_VERSION_RELEASE_TYPE (grep "$AV""_RELEASE_TYPE" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+      set -g  ARANGODB_VERSION_RELEASE_NUMBER (grep "$AV""_RELEASE_NUMBER" $CMAKELIST | grep -v unset | sed -e $SEDFIX)
+    end
 
     # stable release
     if test "$ARANGODB_VERSION_RELEASE_TYPE" = ""
       set -xg ARANGODB_VERSION "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
-
-      set -xg ARANGODB_DARWIN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
-      set -xg ARANGODB_DARWIN_REVISION ""
 
       set -xg ARANGODB_DEBIAN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
       set -xg ARANGODB_DEBIAN_REVISION "1"
@@ -2152,9 +2084,6 @@ function findArangoDBVersion
       set -xg ARANGODB_VERSION "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE"
 
       set -xg DOCKER_TAG "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE"
-
-      set -xg ARANGODB_DARWIN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH.$ARANGODB_VERSION_RELEASE_TYPE"
-      set -xg ARANGODB_DARWIN_REVISION "$ARANGODB_VERSION_RELEASE_TYPE"
 
       set -xg ARANGODB_DEBIAN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH~~$ARANGODB_VERSION_RELEASE_TYPE"
       set -xg ARANGODB_DEBIAN_REVISION "1"
@@ -2202,9 +2131,6 @@ function findArangoDBVersion
       set -xg ARANGODB_RPM_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
       set -xg ARANGODB_RPM_REVISION "0."(expr $N + $ARANGODB_VERSION_RELEASE_NUMBER)".$ARANGODB_VERSION_RELEASE_TYPE$ARANGODB_VERSION_RELEASE_NUMBER"
 
-      set -xg ARANGODB_DARWIN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
-      set -xg ARANGODB_DARWIN_REVISION ""
-
       set -xg ARANGODB_TGZ_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
 
       set -xg ARANGODB_REPO "arangodb""$ARANGODB_VERSION_MAJOR""$ARANGODB_VERSION_MINOR-$ARANGODB_VERSION_RELEASE_TYPE.$ARANGODB_VERSION_RELEASE_NUMBER"
@@ -2225,9 +2151,6 @@ function findArangoDBVersion
 
       set -xg ARANGODB_RPM_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH"
       set -xg ARANGODB_RPM_REVISION "1.$ARANGODB_VERSION_RELEASE_TYPE"
-
-      set -xg ARANGODB_DARWIN_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH.$ARANGODB_VERSION_RELEASE_TYPE"
-      set -xg ARANGODB_DARWIN_REVISION ""
 
       set -xg ARANGODB_TGZ_UPSTREAM "$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR.$ARANGODB_VERSION_PATCH-$ARANGODB_VERSION_RELEASE_TYPE"
 
@@ -2250,7 +2173,6 @@ function findArangoDBVersion
   echo "ARANGODB_VERSION_RELEASE_TYPE:     $ARANGODB_VERSION_RELEASE_TYPE"
   echo "ARANGODB_VERSION_RELEASE_NUMBER:   $ARANGODB_VERSION_RELEASE_NUMBER"
   echo
-  echo "ARANGODB_DARWIN_UPSTREAM/REVISION: $ARANGODB_DARWIN_UPSTREAM / $ARANGODB_DARWIN_REVISION"
   echo "ARANGODB_DEBIAN_UPSTREAM/REVISION: $ARANGODB_DEBIAN_UPSTREAM / $ARANGODB_DEBIAN_REVISION"
   echo "ARANGODB_PACKAGES:                 $ARANGODB_PACKAGES"
   echo "ARANGODB_REPO:                     $ARANGODB_REPO"
@@ -2364,7 +2286,7 @@ function clearResults
   pushd $WORKDIR/work
   and for f in testreport* ; rm -f $f ; end
   and rm -f test.log buildArangoDB.log cmakeArangoDB.log
-  and find . -maxdepth 1 -name '*.rpm' -o -name '*.deb' -o -name '*.dmg' -o -name '*.tar.gz' -o -name '*.zip' | xargs rm -f
+  and find . -maxdepth 1 -name '*.rpm' -o -name '*.deb' -o -name '*.tar.gz' -o -name '*.zip' | xargs rm -f
   or begin ; popd ; return 1 ; end
   popd
 end
@@ -2470,7 +2392,6 @@ end
 ## #############################################################################
 
 switch (uname)
-  case Darwin ; source helper.mac.fish
   case Windows ; source helper.windows.fish
   case '*' ; source helper.linux.fish
 end

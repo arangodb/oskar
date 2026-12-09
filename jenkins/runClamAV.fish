@@ -37,10 +37,6 @@ function unpack
       cp $filename work/sandbox
       or exit 1
 
-    case '*'$ARANGODB_DARWIN_UPSTREAM'*.dmg'
-      cp $filename work/sandbox
-      or exit 1
-
     case '*'$ARANGODB_DEBIAN_UPSTREAM'*.deb'
       pushd work/sandbox
         ar x $filename
