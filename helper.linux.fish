@@ -115,7 +115,7 @@ function opensslVersion
   end
 
   switch $oversion
-    case '3.4'
+    case '3.4' '3.5'
       set -gx OPENSSL_VERSION $oversion
 
     case '*'
