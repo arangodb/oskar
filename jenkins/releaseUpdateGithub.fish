@@ -38,7 +38,17 @@ cleanPrepareLockUpdateClear
 and cleanWorkspace
 and switchBranches "$RELEASE_TAG" "$RELEASE_TAG" true
 and findArangoDBVersion
-and cd $WORKDIR/work/ArangoDB
+or begin unlockDirectory ; exit 1 ; end
+
+# main and unstable follow 4.0 and later; RELEASE_IS_HEAD of a 3.x release
+# only means the latest tags of its own Docker images
+if test "$ARANGODB_VERSION_MAJOR" -lt 4
+  echo "$ARANGODB_VERSION is a 3.x release, not updating $GIT_BRANCH on github"
+  unlockDirectory
+  exit 0
+end
+
+cd $WORKDIR/work/ArangoDB
 and updateRepository
 and cd $WORKDIR/work/ArangoDB/enterprise
 and updateRepository
