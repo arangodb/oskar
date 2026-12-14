@@ -410,11 +410,29 @@ function buildStaticArangoDB
         runInContainer $DOCKER_URL_PREFIX(findStaticBuildImage) $SCRIPTSDIR/(findStaticBuildScript) $argv
         and packBuildFiles
       end
+  and recordAuxSourceInfo
   set -l s $status
   if test $s -ne 0
     echo Build error!
     return $s
   end
+end
+
+# The build fetches the starter and rclone pinned in VERSIONS itself
+# (scripts/packaging/fetch-aux-binaries.sh), so record these pins in
+# sourceInfo the way downloadStarter and downloadRclone do.
+function recordAuxSourceInfo
+  set -l f $WORKDIR/work/ArangoDB/VERSIONS
+  test -f $f; or return 0
+  set -l starter (grep '^STARTER_REV ' $f | sed -E 's/.*"([^"]+)".*/\1/')
+  set -l use (grep '^USE_RCLONE ' $f | sed -E 's/.*"([^"]+)".*/\1/')
+  set -l go (grep '^RCLONE_GO ' $f | sed -E 's/.*"([^"]+)".*/\1/')
+  set -l rclone (grep '^RCLONE_VERSION ' $f | sed -E 's/.*"([^"]+)".*/\1/')
+  test -n "$starter"; and setupSourceInfo "Starter" "$starter"
+  if test "$use" = "true" -a -n "$go" -a -n "$rclone"
+    setupSourceInfo "Rclone" "golang-$go"_"$ARANGODB_VERSION_MAJOR.$ARANGODB_VERSION_MINOR"_v"$rclone"
+  end
+  return 0
 end
 
 function buildStaticCoverage
