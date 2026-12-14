@@ -42,6 +42,14 @@ and echo "========== COPYING PACKAGES =========="
 and tar -C $SRC/release -c -f - packages | tar -C $DST -x -v -f -
 and echo "========== COPYING SOURCE =========="
 and tar -C $WS_SOURCE -c -f - . | tar -C $SP_SOURCE -x -v -f -
+and echo "========== COPYING SOURCE INFO =========="
+and for f in sourceInfo.log sourceInfo.json
+  if test -f $SRC/release/$f
+    cp -a -v $SRC/release/$f $DST
+  else
+    echo "WARNING: $f not in stage1, not copied"
+  end
+end
 
 set -l s $status
 cd "$HOME/$NODE_NAME/$OSKAR" ; unlockDirectory
