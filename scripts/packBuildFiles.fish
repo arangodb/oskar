@@ -26,5 +26,6 @@ if test "$ARANGODB_VERSION_MAJOR" -lt 4
 end
 echo Working on build directories: $builddirs
 
-rm -rf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz" &>/dev/null 
-eval tar --checkpoint=16000 -czf "$INNERWORKDIR/arangodb3$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz" $builddirs
+set -l archive "$INNERWORKDIR/arangodb$ARANGODB_VERSION_MAJOR$suffix-$PLATFORM-build_files_$BUILDMODE-$ARANGODB_VERSION"_"$ARCH$fips.tar.gz"
+rm -rf "$archive" &>/dev/null
+eval tar --checkpoint=16000 -czf "$archive" $builddirs
