@@ -21,15 +21,21 @@ else
   exit 1
 end
 
-set REGCTL_PATH "/tmp/regctl-linux-amd64"
+switch (uname -m)
+  case aarch64 arm64
+    set REGCTL_ARCH arm64
+  case '*'
+    set REGCTL_ARCH amd64
+end
+set REGCTL_PATH "/tmp/regctl-linux-$REGCTL_ARCH"
 
 function downloadLatestRegctl
   set -l meta (curl -s -L "https://api.github.com/repos/regclient/regclient/releases/latest")
   or begin ; echo "Finding download asset failed for latest regctl" ; exit 1 ; end
   set REGCTL_VER (echo $meta | jq -r ".name")
   or begin ; echo "Could not parse downloaded JSON" ; exit 1 ; end
-  rm -rf /tmp/regctl-linux-amd64
-  curl -s -L -o "$REGCTL_PATH" "https://github.com/regclient/regclient/releases/download/$REGCTL_VER/regctl-linux-amd64"
+  rm -rf "$REGCTL_PATH"
+  curl -s -L -o "$REGCTL_PATH" "https://github.com/regclient/regclient/releases/download/$REGCTL_VER/regctl-linux-$REGCTL_ARCH"
   and chmod 755 "$REGCTL_PATH"
   or begin ; echo "Failed to download regctl $REGCTL_VER" ; exit 1 ; end
 end
