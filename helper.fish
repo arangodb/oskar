@@ -331,11 +331,18 @@ else
   set -gx SHOW_DETAILS $SHOW_DETAILS
 end
 
-function ubiDockerImage ; set -gx DOCKER_DISTRO ubi ; end
-function alpineDockerImage ; set -gx DOCKER_DISTRO alpine ; end
-function debDockerImage; set -gx DOCKER_DISTRO deb ; end
-if test -z "$DOCKER_DISTRO"; alpineDockerImage
+# 4.0 docker images are Ubuntu based (scripts/docker/deploy of the source),
+# there are no Alpine, UBI or Debian variants
+function ubuntuDockerImage ; set -gx DOCKER_DISTRO ubuntu ; end
+if test -z "$DOCKER_DISTRO"; ubuntuDockerImage
 else ; set -gx DOCKER_DISTRO $DOCKER_DISTRO ; end
+
+function checkDockerDistro
+  if test "$DOCKER_DISTRO" != "ubuntu"
+    echo "fatal, DOCKER_DISTRO=$DOCKER_DISTRO: 4.0 docker images are Ubuntu based, use DOCKER_DISTRO=ubuntu"
+    return 1
+  end
+end
 
 function enableDockerCveCheck ; set -gx RUN_CVE_CHECKS_FOR_DOCKER_IMAGE 1 ; end
 function disableDockerCveCheck ; set -gx RUN_CVE_CHECKS_FOR_DOCKER_IMAGE 0 ; end
@@ -1505,7 +1512,7 @@ function showConfig
   echo
   echo 'Package Configuration'
   printf $fmt3 'Stable/preview'     $RELEASE_TYPE       '(stable/preview)'
-  printf $fmt3 'Docker Distro'      $DOCKER_DISTRO      '(alpineDockerImage/ubiDockerImage/debDockerImage)'
+  printf $fmt3 'Docker Distro'      $DOCKER_DISTRO      '(ubuntuDockerImage)'
   printf $fmt3 'Use GCR Registry'   $GCR_REG            '(gcrRegOn/gcrRegOff)'
   printf $fmt3 'Strip Packages'     $PACKAGE_STRIP      '(packageStripAll/ExceptArangod/None)'
   printf $fmt3 'Minimal Debug Info' $MINIMAL_DEBUG_INFO '(minimalDebugInfoOn/Off)'
@@ -1815,7 +1822,7 @@ function findArangoDBVersion
     end
   end
 
-  if test -n "$DOCKER_DISTRO"; and test "$DOCKER_DISTRO" != "alpine"
+  if test -n "$DOCKER_DISTRO"; and test "$DOCKER_DISTRO" != "ubuntu"
     set -xg DOCKER_TAG "$DOCKER_TAG-$DOCKER_DISTRO"
   end
 

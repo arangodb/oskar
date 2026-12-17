@@ -916,13 +916,13 @@ function makeDockerMultiarchDebug
   if test "$ENTERPRISEEDITION" = "On"
     set MANIFEST_NAME1 arangodb/enterprise-debug:$DOCKER_TAG
 
-    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
+    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "ubuntu"
       set MANIFEST_NAME2 arangodb/enterprise-debug:latest
     end
   else
     set MANIFEST_NAME1 arangodb/arangodb-debug:$DOCKER_TAG
 
-    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "alpine"
+    if test "$RELEASE_IS_HEAD" = "true" -a "$DOCKER_DISTRO" = "ubuntu"
       set MANIFEST_NAME2 arangodb/arangodb-debug:latest
     end
   end
