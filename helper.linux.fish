@@ -657,7 +657,7 @@ function signSourcePackage
 
   pushd $WORKDIR/work
   and runInContainer \
-        -e ARANGO_SIGN_PASSWD="$ARANGO_SIGN_PASSWD" \
+        -e ARANGO_SIGN_PASSWD \
         -v $WORKSPACE/signing-keys/.gnupg4:/root/.gnupg \
 	$DOCKER_URL_PREFIX(findBuildImage) $SCRIPTSDIR/signFile.fish \
 	/work/ArangoDB-$SOURCE_TAG.tar.gz \
