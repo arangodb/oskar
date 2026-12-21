@@ -4,6 +4,7 @@ source jenkins/helper/jenkins.fish
 set -xg simple (pwd)/performance
 set -xg date (date +%Y%m%d)
 set -xg datetime (date +%Y%m%d%H%M)
+set -xg ARANGO_LICENSE_KEY "$ARANGODB_LICENSE_KEY"
 
 if test -z "$ARANGODB_TEST_CONFIG"
   set -xg ARANGODB_TEST_CONFIG run-small-edges.js
@@ -28,7 +29,7 @@ and echo "==== starting performance run ===="
 and if test -z "$DOCKER_IMAGE"
   "$DOCKER" run \
     --ulimit core=-1 \
-    -e ARANGO_LICENSE_KEY=$ARANGODB_LICENSE_KEY \
+    -e ARANGO_LICENSE_KEY \
     -v (pwd)/work/ArangoDB:/ArangoDB \
     -v (pwd)/work:/data \
     -v $simple:/performance \
@@ -46,7 +47,7 @@ and if test -z "$DOCKER_IMAGE"
 else
   "$DOCKER" run \
     --ulimit core=-1 \
-    -e ARANGO_LICENSE_KEY=$ARANGODB_LICENSE_KEY \
+    -e ARANGO_LICENSE_KEY \
     -v (pwd)/work:/data \
     -v $simple:/performance \
     $DOCKER_IMAGE \

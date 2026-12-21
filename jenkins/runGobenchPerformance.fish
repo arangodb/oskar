@@ -5,6 +5,7 @@ set -xg simple (pwd)/performance
 set -xg gobenchdir (pwd)/gobench
 set -xg date (date +%Y%m%d)
 set -xg datetime (date +%Y%m%d%H%M)
+set -xg ARANGO_LICENSE_KEY "$ARANGODB_LICENSE_KEY"
 set -l s 0
 
 cleanPrepareLockUpdateClear
@@ -29,13 +30,13 @@ and popd
 
 and sudo rm -rf work/database $simple/results.csv
 and echo "==== starting performance run ===="
-and echo "$DOCKER run  -e ARANGO_LICENSE_KEY=$ARANGODB_LICENSE_KEY  -v (pwd)/work/ArangoDB:/ArangoDB  -v (pwd)/work:/data  -v $simple:/performance  -v $gobenchdir:/gobench"
+and echo "$DOCKER run  -e ARANGO_LICENSE_KEY  -v (pwd)/work/ArangoDB:/ArangoDB  -v (pwd)/work:/data  -v $simple:/performance  -v $gobenchdir:/gobench"
 
 and for protocol in VST HTTP
   echo "Protocol: " $protocol
   "$DOCKER" run \
     --cap-add SYS_NICE \
-    -e ARANGO_LICENSE_KEY=$ARANGODB_LICENSE_KEY \
+    -e ARANGO_LICENSE_KEY \
     -e ARANGO_BRANCH=$ARANGODB_BRANCH \
     -v (pwd)/work/ArangoDB:/ArangoDB \
     -v (pwd)/work:/data \
