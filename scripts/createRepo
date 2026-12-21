@@ -227,16 +227,16 @@ create_repo_rpm(){
 
     if test -d /root/.gnupg-old; then
       gpg2 --homedir /root/.gnupg-old \
-      --batch --pinentry-mode loopback --passphrase "$ARANGO_SIGN_PASSWD" \
+      --batch --pinentry-mode loopback \
       --no-permission-warning --armor --export info@arangodb.com \
       > "$repo/repodata/repomd.xml.key" || ferr "failed to export repomd.xml.key"
 
       rm -fr "$repo/repodata/repomd.xml.asc" || ferr "failed to delete old signature"
       gpg2 --homedir /root/.gnupg-old \
-      --batch --pinentry-mode loopback --passphrase "$ARANGO_SIGN_PASSWD" \
-      --no-permission-warning -a --detach-sign "$repo/repodata/repomd.xml" || ferr "failed to export repomd.xml"
+      --batch --pinentry-mode loopback --passphrase-fd 0 \
+      --no-permission-warning -a --detach-sign "$repo/repodata/repomd.xml" <<<"$ARANGO_SIGN_PASSWD" || ferr "failed to export repomd.xml"
 
-      gpg2 --batch --pinentry-mode loopback --passphrase "$ARANGO_SIGN_PASSWD" \
+      gpg2 --batch --pinentry-mode loopback \
       --no-permission-warning --armor --export admin@arangodb.com \
       > "$repo/repodata/repomd256.xml.key" || ferr "failed to export repomd256.xml.key"
 
@@ -253,13 +253,13 @@ gpgkey=$url/repodata/repomd.xml.key
 enabled=1
 EOF
     else
-      gpg2 --batch --pinentry-mode loopback --passphrase "$ARANGO_SIGN_PASSWD" \
+      gpg2 --batch --pinentry-mode loopback \
       --no-permission-warning --armor --export admin@arangodb.com \
       > "$repo/repodata/repomd.xml.key" || ferr "failed to export repomd.xml.key"
 
       rm -fr "$repo/repodata/repomd.xml.asc" || ferr "failed to delete old signature"
-      gpg2 --batch --pinentry-mode loopback --passphrase "$ARANGO_SIGN_PASSWD" \
-      --no-permission-warning -a --detach-sign "$repo/repodata/repomd.xml" || ferr "failed to export repomd.xml"
+      gpg2 --batch --pinentry-mode loopback --passphrase-fd 0 \
+      --no-permission-warning -a --detach-sign "$repo/repodata/repomd.xml" <<<"$ARANGO_SIGN_PASSWD" || ferr "failed to export repomd.xml"
 
       ls -l "$repo/repodata"
 
